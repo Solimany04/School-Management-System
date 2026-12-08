@@ -105,7 +105,6 @@ const FinanceChart = () => {
             align="center"
             verticalAlign="top"
             wrapperStyle={{ paddingTop: "10px", paddingBottom: "30px" }}
-            className=""
           />
         <Line
           type="monotone"
