@@ -85,7 +85,7 @@ const StudentForm = ({
       <span className="text-xs text-gray-400 font-medium">
         Personal Information
       </span>
-      {/* TODO: photo upload. The tutorial used Cloudinary; replace with media
+      {/* TODO: photo upload. The tutorial used a hosted upload widget; replace with media
         storage behind the Django API (Vercel Blob / Cloudflare R2) later. */}
       <button
         type="button"

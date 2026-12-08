@@ -1,7 +1,7 @@
 /**
  * Entity types for the School Management System API.
  *
- * Mirrors the tutorial's Prisma schema (safak/full-stack-school), camelCase.
+ * Mirrors the tutorial's database schema (safak/full-stack-school), camelCase.
  * This is the contract the Django API (v0.2+) is expected to satisfy.
  * All timestamps are ISO 8601 strings, as they would arrive over JSON.
  */
