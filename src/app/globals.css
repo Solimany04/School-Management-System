@@ -155,20 +155,6 @@ padding: 0px,20px !important;
     --chart-4: 43 74% 66%;
     --chart-5: 27 87% 67%;
     --radius: 0.5rem;
-    /* my Custom Colors */
-    --abduh-sky: 196 85% 87%;
-    --abduh-sky-light: 195 80% 96%;
-    --abduh-purple: 241 100% 90%;
-    --abduh-purple-light: 244 100% 97%;
-    --abduh-yellow: 49 93% 73%;
-    --abduh-yellow-light: 55 92% 95%;
-
-    /* --abduh-sky: 22.2 67% 32%;
-    --abduh-sky-light: 207 60% 15%;
-    --abduh-purple: 244 9% 31%;
-    --abduh-purple-light: 251 11% 16%;
-    --abduh-yellow: 39 71% 25%;
-    --abduh-yellow-light: 28 83% 11%; */
   }
   .dark {
     --background: 0 0% 3.9%;
@@ -195,14 +181,6 @@ padding: 0px,20px !important;
     --chart-3: 30 80% 55%;
     --chart-4: 280 65% 60%;
     --chart-5: 340 75% 55%;
-    /* My Custom Colors */
-    --abduh-sky: 22.2 67% 32%;
-    --abduh-sky-light: 207 60% 15%;
-    --abduh-purple: 244 9% 31%;
-    --abduh-purple-light: 251 11% 16%;
-    --abduh-yellow: 39 71% 25%;
-    --abduh-yellow-light: 28 83% 11%;
-
   }
 }
 
