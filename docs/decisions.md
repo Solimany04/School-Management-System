@@ -41,3 +41,24 @@ Architecture decision records for the School Management System. Newest decisions
 - Context: The repository only had a `starter` branch as its base.
 - Decision: Create `main` from `starter` and use it as the default target branch for pull requests.
 - Consequences: Work lands on `main` via PRs; releases are tagged from `main`.
+
+## ADR-006: Upgrade the frontend stack to latest majors
+
+- Date: 2026-12-08
+- Status: Accepted
+- Context: The tutorial pinned Next.js 14.2.5, React 18 and TypeScript 5. CLAUDE.md asks for the latest Next.js and TypeScript 7 in v0.1. Upgrading the other libraries now, before backend work starts, is cheaper than later.
+- Decision: Upgrade everything to the latest stable major in one PR, one commit per library: Next.js 16 + React 19, TypeScript 7, ESLint 9 flat config, Tailwind CSS 4, zod 4 (+ @hookform/resolvers 7), recharts 3, react-toastify 11.
+- Consequences:
+  - Next.js 16: `params`, `searchParams` and `cookies()` are async, so pages and the mock session await them. `next lint` is gone; `npm run lint` runs the ESLint CLI.
+  - Tailwind 4: config moved into CSS (`@theme` in `globals.css`); `tailwind.config.ts` deleted.
+  - zod 4: forms use `useForm<z.input, unknown, z.output>` because `z.coerce` fields have an `unknown` input type.
+  - ESLint stays on 9: ESLint 10 is not yet accepted by the React, import and jsx-a11y plugins bundled in `eslint-config-next`.
+  - `@typescript-eslint/no-explicit-any` is a warning, not an error, until the tutorial's `data?: any` props get real types in v0.4.
+
+## ADR-007: TypeScript 7 owns type checking; TS 6 only for ESLint
+
+- Date: 2026-12-08
+- Status: Accepted
+- Context: TypeScript 7 is the native (Go) compiler. Tools that use the old TypeScript JS API may not work with it. `next build`'s type check works with TS 7 (verified: it fails on a deliberate type error). `typescript-eslint` 8.75 (used by `eslint-config-next`) refuses TS 7 (peer `typescript <6.1`).
+- Decision: `typescript@^7` is the project TypeScript (`npm run typecheck`, `next build`, editor). The TS 6 API shim is installed as the alias `typescript6` (`npm:@typescript/typescript6`). `eslint.config.mjs` redirects only ESLint's `require("typescript")` to it. An npm `overrides` entry satisfies `eslint-config-next`'s optional `typescript` peer so `npm ci` works without `--legacy-peer-deps`.
+- Consequences: One TypeScript version is responsible for correctness. Remove the redirect, the alias and the override once typescript-eslint supports TS 7.

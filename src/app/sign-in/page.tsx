@@ -10,8 +10,8 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 
 const loginSchema = z.object({
-  username: z.string().min(1, { message: "Username is required!" }),
-  password: z.string().min(1, { message: "Password is required!" }),
+  username: z.string().min(1, "Username is required!"),
+  password: z.string().min(1, "Password is required!"),
 });
 
 type LoginSchema = z.infer<typeof loginSchema>;

@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import InputField from "../InputField";
-import { examSchema, ExamSchema } from "@/lib/formValidationSchemas";
+import { examSchema, ExamSchema, ExamSchemaFormInput } from "@/lib/formValidationSchemas";
 import { api } from "@/lib/api";
 import { toDateTimeLocal } from "@/lib/utils";
 import { Dispatch, SetStateAction, useState } from "react";
@@ -25,7 +25,7 @@ const ExamForm = ({
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<ExamSchema>({
+  } = useForm<ExamSchemaFormInput, unknown, ExamSchema>({
     resolver: zodResolver(examSchema),
   });
 

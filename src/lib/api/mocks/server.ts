@@ -31,12 +31,12 @@ export async function mockLogin(username: string, password: string): Promise<Log
   const user = findUserByUsername(username.trim());
   // Mock rule: any seeded username with a non-empty password is accepted.
   if (!user || !password) return { ok: false, error: "Invalid username or password" };
-  cookies().set(SESSION_COOKIE, user.id, { path: "/", httpOnly: true, sameSite: "lax" });
+  (await cookies()).set(SESSION_COOKIE, user.id, { path: "/", httpOnly: true, sameSite: "lax" });
   return { ok: true, user };
 }
 
 export async function mockLogout(): Promise<void> {
-  cookies().delete(SESSION_COOKIE);
+  (await cookies()).delete(SESSION_COOKIE);
 }
 
 export async function mockCurrentUser(): Promise<CurrentUser> {

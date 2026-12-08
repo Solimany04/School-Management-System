@@ -9,7 +9,7 @@ import Image from "next/image";
 const ClassListPage = async ({
   searchParams,
 }: {
-  searchParams: { [key: string]: string | undefined };
+  searchParams: Promise<{ [key: string]: string | undefined }>;
 }) => {
 
 const { role } = await api.auth.getCurrentUser();
@@ -71,7 +71,7 @@ const renderRow = (item: ClassList) => (
   </tr>
 );
 
-  const { page, ...queryParams } = searchParams;
+  const { page, ...queryParams } = await searchParams;
 
   const p = page ? parseInt(page) : 1;
 

@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import InputField from "../InputField";
-import { subjectSchema, SubjectSchema } from "@/lib/formValidationSchemas";
+import { subjectSchema, SubjectSchema, SubjectSchemaFormInput } from "@/lib/formValidationSchemas";
 import { api } from "@/lib/api";
 import { Dispatch, SetStateAction, useState } from "react";
 import { toast } from "react-toastify";
@@ -24,7 +24,7 @@ const SubjectForm = ({
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<SubjectSchema>({
+  } = useForm<SubjectSchemaFormInput, unknown, SubjectSchema>({
     resolver: zodResolver(subjectSchema),
   });
 
