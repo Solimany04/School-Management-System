@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form";
 import InputField from "../InputField";
 import Image from "next/image";
 import { Dispatch, SetStateAction, useState } from "react";
-import { teacherSchema, TeacherSchema } from "@/lib/formValidationSchemas";
+import { teacherSchema, TeacherSchema, TeacherSchemaFormInput } from "@/lib/formValidationSchemas";
 import { api } from "@/lib/api";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
@@ -25,7 +25,7 @@ const TeacherForm = ({
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<TeacherSchema>({
+  } = useForm<TeacherSchemaFormInput, unknown, TeacherSchema>({
     resolver: zodResolver(teacherSchema),
   });
 

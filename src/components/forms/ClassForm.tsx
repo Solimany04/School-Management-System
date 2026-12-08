@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import InputField from "../InputField";
-import { classSchema, ClassSchema } from "@/lib/formValidationSchemas";
+import { classSchema, ClassSchema, ClassSchemaFormInput } from "@/lib/formValidationSchemas";
 import { api } from "@/lib/api";
 import { Dispatch, SetStateAction, useState } from "react";
 import { toast } from "react-toastify";
@@ -24,7 +24,7 @@ const ClassForm = ({
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<ClassSchema>({
+  } = useForm<ClassSchemaFormInput, unknown, ClassSchema>({
     resolver: zodResolver(classSchema),
   });
 
