@@ -23,6 +23,16 @@ SECRET_KEY = env("SECRET_KEY", default="dev-insecure-change-me" if DEBUG else en
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=[])
 CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
 
+# On Vercel, system variables name the deployment's own domains (no https:// prefix):
+# VERCEL_URL (this deployment), VERCEL_BRANCH_URL (this branch), VERCEL_PROJECT_PRODUCTION_URL
+# (shortest production domain). Trust them so production and preview deployments work without
+# editing env vars. A custom domain still goes in ALLOWED_HOSTS / CSRF_TRUSTED_ORIGINS.
+for _name in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+    _host = env.str(_name, default="")
+    if _host:
+        ALLOWED_HOSTS.append(_host)
+        CSRF_TRUSTED_ORIGINS.append(f"https://{_host}")
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -75,12 +85,29 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "config.wsgi.application"
-ASGI_APPLICATION = "config.asgi.application"
+# ASGI_APPLICATION is deliberately NOT set: Vercel prefers ASGI when both are set, and this
+# project is plain sync Django. Vercel's entrypoint is pinned in pyproject.toml ([tool.vercel]).
 
 # DATABASE_URL like postgres://user:pass@host:5432/dbname is parsed into Django's dict.
 DATABASES = {
     "default": env.db("DATABASE_URL", default="postgres://school:school@localhost:5432/school"),
 }
+# Serverless + a connection pooler (Neon's PgBouncer, transaction mode). Set DB_POOLER=True there.
+#  - CONN_MAX_AGE=0: close the connection after each request (a function instance must not
+#    hold connections open; the pooler multiplexes them).
+#  - DISABLE_SERVER_SIDE_CURSORS: transaction pooling breaks server-side cursors (Django docs,
+#    "Transaction pooling and server-side cursors").
+#  - prepare_threshold=None: stop psycopg from using server-side prepared statements, which
+#    do not survive switching backend connections between transactions.
+# Local dev, tests and the unpooled URL used for migrations leave DB_POOLER unset.
+DATABASES["default"]["CONN_MAX_AGE"] = env.int("CONN_MAX_AGE", default=0)
+if env.bool("DB_POOLER", default=False):
+    DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
+    DATABASES["default"].setdefault("OPTIONS", {})["prepare_threshold"] = None
+# Neon's connection strings already carry ?sslmode=require; this forces it for any other URL.
+if env("DB_SSLMODE", default=""):
+    DATABASES["default"].setdefault("OPTIONS", {})["sslmode"] = env("DB_SSLMODE")
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Authentication ---------------------------------------------------------
@@ -104,6 +131,28 @@ USE_TZ = True  # store timezone-aware datetimes (always UTC in the DB)
 # Next.js), so static files (admin CSS, Swagger UI) must also live under /api/.
 STATIC_URL = "/api/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"  # `collectstatic` copies files here; WhiteNoise serves them
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {
+        # Hashed file names + gzip/brotli. The manifest only exists after `collectstatic`, so
+        # dev and tests use the plain storage.
+        "BACKEND": (
+            "django.contrib.staticfiles.storage.StaticFilesStorage"
+            if DEBUG
+            else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        )
+    },
+}
+
+# --- Logging ----------------------------------------------------------------
+# Serverless has no log files: write to stdout/stderr and Vercel shows it in function logs.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "%(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "root": {"handlers": ["console"], "level": env("LOG_LEVEL", default="INFO")},
+}
 
 # --- Cookies / security -----------------------------------------------------
 SESSION_COOKIE_HTTPONLY = True  # JavaScript cannot read the session cookie
