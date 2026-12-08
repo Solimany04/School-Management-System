@@ -51,8 +51,8 @@ export function mockRoleFromEnv(): Role {
   return role && ROLES.includes(role) ? role : "admin";
 }
 
-export function currentMockUser(): CurrentUser {
-  const fromCookie = cookies().get(SESSION_COOKIE)?.value;
+export async function currentMockUser(): Promise<CurrentUser> {
+  const fromCookie = (await cookies()).get(SESSION_COOKIE)?.value;
   const user = fromCookie ? findUserById(fromCookie) : null;
   return user ?? findUserById(DEMO_USER_ID[mockRoleFromEnv()])!;
 }

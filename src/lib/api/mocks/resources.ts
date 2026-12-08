@@ -480,17 +480,17 @@ const lessons = {
 };
 
 const exams = {
-  list(p: P): ListResult<ExamListItem> {
+  async list(p: P): Promise<ListResult<ExamListItem>> {
     const db = getDb();
-    const user = currentMockUser();
+    const user = await currentMockUser();
     const rows = db.exams
       .filter((e) => lessonFilterMatch(db, e.lessonId, p.filters, p.search))
       .filter((e) => lessonVisible(db, user, e.lessonId))
       .map((e) => ({ ...e, lesson: lessonSummary(db, e.lessonId) }));
     return paginate(rows, p);
   },
-  get(id: number) {
-    return exams.list({ pageSize: 1e6 }).items.find((e) => e.id === Number(id)) ?? null;
+  async get(id: number) {
+    return (await exams.list({ pageSize: 1e6 })).items.find((e) => e.id === Number(id)) ?? null;
   },
   create(input: Input) {
     const db = getDb();
@@ -524,17 +524,17 @@ const exams = {
 };
 
 const assignments = {
-  list(p: P): ListResult<AssignmentListItem> {
+  async list(p: P): Promise<ListResult<AssignmentListItem>> {
     const db = getDb();
-    const user = currentMockUser();
+    const user = await currentMockUser();
     const rows = db.assignments
       .filter((a) => lessonFilterMatch(db, a.lessonId, p.filters, p.search))
       .filter((a) => lessonVisible(db, user, a.lessonId))
       .map((a) => ({ ...a, lesson: lessonSummary(db, a.lessonId) }));
     return paginate(rows, p);
   },
-  get(id: number) {
-    return assignments.list({ pageSize: 1e6 }).items.find((a) => a.id === Number(id)) ?? null;
+  async get(id: number) {
+    return (await assignments.list({ pageSize: 1e6 })).items.find((a) => a.id === Number(id)) ?? null;
   },
   create(input: Input) {
     const db = getDb();
@@ -563,9 +563,9 @@ const assignments = {
 };
 
 const results = {
-  list(p: P): ListResult<ResultListItem> {
+  async list(p: P): Promise<ListResult<ResultListItem>> {
     const db = getDb();
-    const user = currentMockUser();
+    const user = await currentMockUser();
     const rows: ResultListItem[] = [];
     for (const r of db.results) {
       const assessment = r.examId
@@ -593,8 +593,8 @@ const results = {
     }
     return paginate(rows, p);
   },
-  get(id: number) {
-    return results.list({ pageSize: 1e6 }).items.find((r) => r.id === Number(id)) ?? null;
+  async get(id: number) {
+    return (await results.list({ pageSize: 1e6 })).items.find((r) => r.id === Number(id)) ?? null;
   },
   create(input: Input) {
     const db = getDb();
@@ -627,9 +627,9 @@ const results = {
 };
 
 const events = {
-  list(p: P): ListResult<EventListItem> {
+  async list(p: P): Promise<ListResult<EventListItem>> {
     const db = getDb();
-    const visible = visibleClassIds(db, currentMockUser());
+    const visible = visibleClassIds(db, await currentMockUser());
     const date = p.filters?.date ? new Date(p.filters.date) : null;
     const rows = db.events
       .filter((e) => !p.search || has(e.title, p.search))
@@ -644,8 +644,8 @@ const events = {
       .map((e) => ({ ...e, class: db.classes.find((c) => c.id === e.classId) ?? null }));
     return paginate(rows, p);
   },
-  get(id: number) {
-    return events.list({ pageSize: 1e6 }).items.find((e) => e.id === Number(id)) ?? null;
+  async get(id: number) {
+    return (await events.list({ pageSize: 1e6 })).items.find((e) => e.id === Number(id)) ?? null;
   },
   create(input: Input) {
     const db = getDb();
@@ -674,17 +674,17 @@ const events = {
 };
 
 const announcements = {
-  list(p: P): ListResult<AnnouncementListItem> {
+  async list(p: P): Promise<ListResult<AnnouncementListItem>> {
     const db = getDb();
-    const visible = visibleClassIds(db, currentMockUser());
+    const visible = visibleClassIds(db, await currentMockUser());
     const rows = db.announcements
       .filter((a) => !p.search || has(a.title, p.search))
       .filter((a) => a.classId === null || visible === null || visible.has(a.classId))
       .map((a) => ({ ...a, class: db.classes.find((c) => c.id === a.classId) ?? null }));
     return paginate(rows, p);
   },
-  get(id: number) {
-    return announcements.list({ pageSize: 1e6 }).items.find((a) => a.id === Number(id)) ?? null;
+  async get(id: number) {
+    return (await announcements.list({ pageSize: 1e6 })).items.find((a) => a.id === Number(id)) ?? null;
   },
   create(input: Input) {
     const db = getDb();
@@ -760,9 +760,9 @@ const lookups = {
     }));
   },
   /** Lessons the current user may attach exams to (teachers: own lessons). */
-  lessons: () => {
+  lessons: async () => {
     const db = getDb();
-    const user = currentMockUser();
+    const user = await currentMockUser();
     return db.lessons
       .filter((l) => user.role !== "teacher" || l.teacherId === user.id)
       .map(({ id, name }) => ({ id, name }));
