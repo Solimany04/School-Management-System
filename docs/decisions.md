@@ -97,7 +97,7 @@ Architecture decision records for the School Management System. Newest decisions
 ## ADR-011: Domain model: ported from the tutorial with integrity rules
 
 - Date: 2026-12-08
-- Status: Proposed — awaiting owner review (changes the data model)
+- Status: Accepted (owner approved all five data-model choices, 2026-12-08)
 - Context: The tutorial's Prisma schema has separate identity columns per profile, a redundant `Student.grade`, and a `Result` that can have both or neither of exam/assignment. Django apps: `core` (base model, enums), `accounts`, `people` (Parent, Teacher, Student), `academics` (Grade, SchoolClass, Subject, Lesson, Exam, Assignment, Result, Attendance), `communication` (Event, Announcement).
 - Decision:
   - Identity on `User` only (`first_name` = name, `last_name` = surname, `email`). Profiles hold only profile data. There is no Admin table: `role=admin` covers it. A conditional unique constraint makes `User.email` unique when it is not blank (the tutorial had unique emails).
