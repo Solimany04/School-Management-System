@@ -32,6 +32,16 @@ This project started from the UI tutorial by **Lama Dev**:
 
 The tutorial repositories have no license file, so no license is granted here for that code. It is credited to Lama Dev and is not presented as original work. Prisma, Clerk and Cloudinary were removed; data access goes through our own API client and will be served by Django.
 
+## Data model
+
+Django apps under `backend/apps/` (an ERD comes in v1.0; design notes in ADR-011):
+
+- `core`: `TimeStampedModel` (created/updated timestamps), `Sex` and `Weekday` enums.
+- `accounts`: `User` (custom, with a `role`).
+- `people`: `Parent`, `Teacher`, `Student`. Each profile shares its primary key with its `User`; name and email live on the user. `services.py` creates user + profile atomically.
+- `academics`: `Grade`, `SchoolClass`, `Subject`, `Lesson` (weekly slot), `Exam`, `Assignment`, `Result` (exactly one of exam/assignment), `Attendance` (unique per student, lesson, date).
+- `communication`: `Event`, `Announcement` (no class means school-wide).
+
 ## Repository layout
 
 ```
