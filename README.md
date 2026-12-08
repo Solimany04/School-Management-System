@@ -12,7 +12,7 @@ Current (v0.1):
 - Tailwind CSS 4, recharts 3, react-big-calendar, react-calendar
 - react-hook-form + zod 4, react-toastify 11
 - ESLint 9 (flat config, `eslint-config-next`)
-- Typed API client in `src/lib/api/` with an in-memory mock backend
+- Typed API client in `frontend/src/lib/api/` with an in-memory mock backend
 
 Planned:
 
@@ -32,22 +32,59 @@ This project started from the UI tutorial by **Lama Dev**:
 
 The tutorial repositories have no license file, so no license is granted here for that code. It is credited to Lama Dev and is not presented as original work. Prisma, Clerk and Cloudinary were removed; data access goes through our own API client and will be served by Django.
 
+## Repository layout
+
+```
+frontend/   Next.js app (UI, typed API client with mocks)
+backend/    Django + DRF API (config/ = project settings, apps/ = Django apps)
+docs/       Decision log (ADRs)
+docker-compose.yml   Local Postgres + Django
+vercel.json          Vercel Services config (frontend now, backend later)
+```
+
 ## Running locally
 
+### Frontend only (mocks, no backend needed)
+
 ```bash
-npm install
+cd frontend
+npm ci
 npm run dev
 ```
 
 Open http://localhost:3000. By default the app runs against mocks.
 
-Other scripts: `npm run typecheck` (TypeScript 7, `tsc --noEmit`), `npm run lint`, `npm run build`, `npm start`.
+Other scripts (run in `frontend/`): `npm run typecheck` (TypeScript 7, `tsc --noEmit`), `npm run lint`, `npm run build`, `npm start`.
 
 Requires Node.js 20.9 or newer (Next.js 16).
 
+### Backend (Docker Compose)
+
+```bash
+cp backend/.env.example backend/.env
+docker compose up --build
+```
+
+- API health: http://localhost:8000/api/health/
+- Swagger UI: http://localhost:8000/api/docs/ (OpenAPI schema at `/api/schema/`)
+- Django admin: http://localhost:8000/api/admin/
+
+Run the tests inside the container: `docker compose exec backend pytest`. Lint: `docker compose exec backend ruff check .`.
+
+> **Do not run `migrate` yet.** The custom `User` model arrives in PR 2 of v0.2 and must exist before the first migration. If you already migrated, reset the database with `docker compose down -v`.
+
+### Frontend talking to Django
+
+With the backend running, start the frontend with mocks off. In development Next.js proxies `/api/*` to `http://localhost:8000` (override with `DJANGO_DEV_URL`), so the browser sees one origin:
+
+```bash
+cd frontend
+NEXT_PUBLIC_USE_MOCKS=false npm run dev
+```
+
 ### Choosing a role
 
-The mock session defaults to an admin. Pick another role in `.env.local` and restart the dev server (the value is inlined at build time):
+The mock session defaults to an admin. Pick another role in `frontend/.env.local` and restart the dev server (the value is inlined at build time):
 
 ```
 NEXT_PUBLIC_MOCK_ROLE=teacher   # admin | teacher | student | parent
@@ -57,6 +94,6 @@ You can also sign in at `/sign-in` with `admin1`, `teacher1`, `student1` or `par
 
 ### API client
 
-All pages, containers and forms use `src/lib/api` only. `USE_MOCKS` defaults to true; set `NEXT_PUBLIC_USE_MOCKS=false` to call the Django API under `/api` once it exists. Mock data lives in server memory and resets on restart.
+All pages, containers and forms use `src/lib/api` (in `frontend/`) only. `USE_MOCKS` defaults to true; set `NEXT_PUBLIC_USE_MOCKS=false` to call the Django API under `/api` once it exists. Mock data lives in server memory and resets on restart.
 
 Known stubs: photo upload is disabled ("coming soon"), passwords are ignored by the mock, and the finance chart uses static sample data.

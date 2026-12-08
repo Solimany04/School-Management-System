@@ -1,0 +1,136 @@
+"""Django settings. Configuration comes from environment variables (12-factor style)."""
+
+from pathlib import Path
+
+import environ
+
+BASE_DIR = Path(__file__).resolve().parent.parent  # the backend/ folder
+
+# django-environ: `env("NAME", default=...)` reads an environment variable and
+# casts it to the right type. Missing variable and no default = clear error.
+env = environ.Env(DEBUG=(bool, False))
+# Optional local .env file (backend/.env). Real environment variables win.
+environ.Env.read_env(BASE_DIR / ".env")
+
+# DEBUG shows detailed error pages. NEVER True in production, so it defaults to False.
+DEBUG = env("DEBUG")
+
+# SECRET_KEY signs cookies and tokens. Required in production; in DEBUG a throwaway is allowed.
+SECRET_KEY = env("SECRET_KEY", default="dev-insecure-change-me" if DEBUG else environ.Env.NOTSET)
+
+# Hosts Django will answer to, and origins allowed to send CSRF-protected POSTs.
+ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=[])
+CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    # Third party
+    "rest_framework",  # Django REST Framework: API views, serializers
+    "django_filters",  # ?field=value filtering for list endpoints
+    "drf_spectacular",  # generates the OpenAPI schema + Swagger UI
+    # Our apps
+    "apps.core",
+]
+
+# Middleware = functions wrapping every request/response, run in this order.
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",  # static files; keep right after Security
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",  # also does APPEND_SLASH (/x -> /x/)
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"  # the module holding the top-level URL routes
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
+
+# DATABASE_URL like postgres://user:pass@host:5432/dbname is parsed into Django's dict.
+DATABASES = {
+    "default": env.db("DATABASE_URL", default="postgres://school:school@localhost:5432/school"),
+}
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# --- Authentication ---------------------------------------------------------
+# PR 2 adds the custom User model HERE, before the first `migrate`:
+#   AUTH_USER_MODEL = "accounts.User"
+# Changing it after migrations exist is painful, so do NOT migrate a database
+# you want to keep until PR 2 lands (reset with `docker compose down -v`).
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+# --- Internationalisation ---------------------------------------------------
+LANGUAGE_CODE = "en-us"
+TIME_ZONE = "UTC"
+USE_TZ = True  # store timezone-aware datetimes (always UTC in the DB)
+
+# --- Static files -----------------------------------------------------------
+# In production only /api/* is routed to Django (everything else goes to
+# Next.js), so static files (admin CSS, Swagger UI) must also live under /api/.
+STATIC_URL = "/api/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"  # `collectstatic` copies files here; WhiteNoise serves them
+
+# --- Cookies / security -----------------------------------------------------
+SESSION_COOKIE_HTTPONLY = True  # JavaScript cannot read the session cookie
+SESSION_COOKIE_SAMESITE = "Lax"  # not sent on cross-site POSTs
+CSRF_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = not DEBUG  # HTTPS only outside local dev
+CSRF_COOKIE_SECURE = not DEBUG
+if not DEBUG:
+    # Vercel terminates HTTPS and tells us via this header; trust it.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = env.bool("SECURE_SSL_REDIRECT", default=True)
+    SECURE_HSTS_SECONDS = env.int("SECURE_HSTS_SECONDS", default=3600)
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = False  # opt in deliberately once the domain is final
+
+# --- Django REST Framework --------------------------------------------------
+REST_FRAMEWORK = {
+    # PR 2 adds JWTAuthentication next to SessionAuthentication.
+    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
+    # Secure by default: every endpoint needs login unless it opts out (e.g. health).
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",  # ?field=value
+        "rest_framework.filters.SearchFilter",  # ?search=text
+        "rest_framework.filters.OrderingFilter",  # ?ordering=name
+    ],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 10,  # same as ITEM_PER_PAGE in frontend/src/lib/settings.ts
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "School Management System API",
+    "DESCRIPTION": "REST API for the School Management System.",
+    "VERSION": "0.2.0",
+    "SERVE_INCLUDE_SCHEMA": False,  # don't list the schema endpoint inside itself
+}

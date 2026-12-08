@@ -1,0 +1,31 @@
+# Local development stack. The frontend runs on the host: `cd frontend && npm run dev`.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: school
+      POSTGRES_PASSWORD: school
+      POSTGRES_DB: school
+    volumes:
+      - pgdata:/var/lib/postgresql/data # named volume: data survives `docker compose down`
+    ports:
+      - "5432:5432" # handy for psql / GUI clients on the host
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U school -d school"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    env_file: ./backend/.env # copy backend/.env.example to backend/.env first
+    volumes:
+      - ./backend:/app # live reload: edit on the host, the dev server restarts
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy # wait until Postgres accepts connections
+
+volumes:
+  pgdata:

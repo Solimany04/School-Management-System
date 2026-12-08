@@ -62,3 +62,19 @@ Architecture decision records for the School Management System. Newest decisions
 - Context: TypeScript 7 is the native (Go) compiler. Tools that use the old TypeScript JS API may not work with it. `next build`'s type check works with TS 7 (verified: it fails on a deliberate type error). `typescript-eslint` 8.75 (used by `eslint-config-next`) refuses TS 7 (peer `typescript <6.1`).
 - Decision: `typescript@^7` is the project TypeScript (`npm run typecheck`, `next build`, editor). The TS 6 API shim is installed as the alias `typescript6` (`npm:@typescript/typescript6`). `eslint.config.mjs` redirects only ESLint's `require("typescript")` to it. An npm `overrides` entry satisfies `eslint-config-next`'s optional `typescript` peer so `npm ci` works without `--legacy-peer-deps`.
 - Consequences: One TypeScript version is responsible for correctness. Remove the redirect, the alias and the override once typescript-eslint supports TS 7.
+
+## ADR-008: Monorepo layout: frontend/ and backend/
+
+- Date: 2026-12-08
+- Status: Accepted
+- Context: v0.2 adds the Django backend. Vercel Services deploys several services from one repository, each from its own root directory. Keeping the Next.js app at the repository root would mix its config files with Django's.
+- Decision: The owner decided on 2026-12-08 to move the frontend now: all Next.js files live in `frontend/` (moved with `git mv`, so history follows), Django lives in `backend/`. README, `docs/`, `docker-compose.yml`, `vercel.json` and `.gitignore` stay at the root. In development, `frontend/next.config.mjs` proxies `/api/*` to Django so the browser sees one origin.
+- Consequences: Each side has its own dependencies, lockfile and tooling; commands run from `frontend/` or `backend/`. Open PRs touching old root paths need a rebase. CI (v0.3) runs per folder.
+
+## ADR-009: Deploy with Vercel Services (Beta)
+
+- Date: 2026-12-08
+- Status: Accepted
+- Context: One origin for the Next.js frontend and the Django API keeps session cookies simple (no cross-site setup). Vercel Services (Beta) runs several services, each with a root directory, in one Vercel project and routes paths between them (`/api/*` to Django, the rest to Next.js).
+- Decision: Use Vercel Services. The root `vercel.json` defines the `frontend` service (root `frontend/`); the backend service is added in a later v0.2 PR. It is available on Hobby at no cost, so the budget rule is respected (no Vercel Pro, no new paid provider).
+- Consequences: Services is Beta, so configuration or behaviour may change or break. Fallback: two separate Vercel projects (frontend and backend) with the frontend rewriting `/api/*` to the backend, which keeps the single-origin cookie setup. Record any Beta-related breakage here.
