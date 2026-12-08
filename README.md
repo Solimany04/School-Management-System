@@ -8,9 +8,10 @@ The goal is a real, deployed system with a hand-written Django backend. The fron
 
 Current (v0.1):
 
-- Next.js 14 (App Router), React 18, TypeScript 5
-- Tailwind CSS, recharts, react-big-calendar, react-calendar
-- react-hook-form + zod, react-toastify
+- Next.js 16 (App Router, Turbopack), React 19, TypeScript 7 (native compiler)
+- Tailwind CSS 4, recharts 3, react-big-calendar, react-calendar
+- react-hook-form + zod 4, react-toastify 11
+- ESLint 9 (flat config, `eslint-config-next`)
 - Typed API client in `src/lib/api/` with an in-memory mock backend
 
 Planned:
@@ -40,7 +41,9 @@ npm run dev
 
 Open http://localhost:3000. By default the app runs against mocks.
 
-Other scripts: `npm run lint`, `npm run build`, `npm start`.
+Other scripts: `npm run typecheck` (TypeScript 7, `tsc --noEmit`), `npm run lint`, `npm run build`, `npm start`.
+
+Requires Node.js 20.9 or newer (Next.js 16).
 
 ### Choosing a role
 
