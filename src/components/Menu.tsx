@@ -1,4 +1,5 @@
-import { role } from "@/lib/data";
+import { api } from "@/lib/api";
+import LogoutLink from "./LogoutLink";
 import Image from "next/image";
 import Link from "next/link";
 
@@ -117,7 +118,8 @@ const menuItems = [
   },
 ];
 
-const Menu = () => {
+const Menu = async () => {
+  const { role } = await api.auth.getCurrentUser();
   return (
     <div className="mt-4 text-sm">
       {menuItems.map(i =>(
@@ -125,6 +127,9 @@ const Menu = () => {
           <span className="hidden lg:block text-gray-400 font-light my-4">{i.title}</span>
           {i.items.map((item) =>{
             if(item.visible.includes(role)){
+              if (item.label === "Logout") {
+                return <LogoutLink key={item.label} icon={item.icon} label={item.label} />;
+              }
               return (
                 <Link
                   href={item.href}

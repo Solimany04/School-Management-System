@@ -1,8 +1,8 @@
 import Image from "next/image"
-import { Variables } from "@/app/variables"
-import { ModeToggle } from "./mode-toggler"
+import { api } from "@/lib/api"
 
-const Navbar = () => {
+const Navbar = async () => {
+  const user = await api.auth.getCurrentUser();
   return (
     <div className='flex items-center justify-between p-4'>
         {/* SearchBar */}
@@ -12,9 +12,6 @@ const Navbar = () => {
         </div>
         {/* icons+user */}
         <div className="flex items-center gap-6 justify-end w-full">
-            <div>
-                <ModeToggle/>
-            </div>
             <div className="bg-white rounded-full w-7 h-7 flex items-center justify-center cursor-pointer">
                 <Image src="/message.png" alt="" width={20} height={20} />
             </div>
@@ -23,8 +20,8 @@ const Navbar = () => {
                 <div className="absolute -top-3 -right-3 w-5 h-5 flex items-center justify-center bg-purple-500 text-white rounded-full text-xs">1</div>
             </div>
             <div className="flex flex-col">
-                <span className="text-xs leading-3 font-medium">{Variables.currentUser}</span>
-                <span className="text-[10px] text-gray-500 text-right">{Variables.currentUserRole}</span>
+                <span className="text-xs leading-3 font-medium">{user.name}</span>
+                <span className="text-[10px] text-gray-500 text-right"><span className="capitalize">{user.role}</span></span>
             </div>
             <Image src='/avatar.png' alt="" width={36} height={36} className="rounded-full"/>
         </div>
