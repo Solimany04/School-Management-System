@@ -46,12 +46,13 @@ DEMO_PASSWORD='<same value as in Vercel>' ./scripts/manage_remote.sh seed_demo -
 ./scripts/manage_remote.sh showmigrations | grep '\[ \]' || echo "all applied"
 ```
 The helper refuses a `-pooler` URL, sets `DEBUG=False` and `sslmode=require`. Equivalent without the helper: `DATABASE_URL=<unpooled> DEBUG=False SECRET_KEY=x python manage.py migrate`.
-**On Windows (PowerShell), with Docker Desktop**, you don't need a local Python. This runs the helper inside the backend image:
+**On Windows (PowerShell), with Docker Desktop**, you don't need a local Python. One-time setup: `Copy-Item backend\.env.example backend\.env` and `docker compose build backend` (Compose needs the env file to exist even though these commands override its values). Then:
 ```powershell
 $env:NEON_DIRECT_URL = '<DATABASE_URL_UNPOOLED value>'
-docker compose run --rm --no-deps -e NEON_DIRECT_URL backend bash scripts/manage_remote.sh migrate
-docker compose run --rm --no-deps -e NEON_DIRECT_URL -e DEMO_PASSWORD='<same value as in Vercel>' backend bash scripts/manage_remote.sh seed_demo --yes-really
+docker compose run --rm --no-deps -e DEBUG=False -e SECRET_KEY=one-off-admin-command -e DATABASE_URL=$env:NEON_DIRECT_URL backend python manage.py migrate
+docker compose run --rm --no-deps -e DEBUG=False -e SECRET_KEY=one-off-admin-command -e DATABASE_URL=$env:NEON_DIRECT_URL -e DEMO_PASSWORD=<same value as in Vercel> backend python manage.py seed_demo --yes-really
 ```
+This calls `manage.py` directly instead of `manage_remote.sh`. (Before `.gitattributes` forced LF on `*.sh`, a Windows checkout gave the script CRLF line endings and bash failed with `set: pipefail: invalid option name`.) Never paste the connection string into chats or issues; if it leaks, reset the `neondb_owner` password in the Neon console.
 `--no-deps` skips the local Postgres container. The connection string stays in your shell, never in a file.
 
 Re-run `migrate` after every deploy that adds migrations (before or right after the deploy; additive migrations are safe in either order). CI will take over this step in v0.3. `seed_demo` is safe to re-run; changing `DEMO_PASSWORD` and re-running updates the demo logins.
@@ -77,10 +78,12 @@ Cross-check in Vercel > project > Logs / Observability (filter the `backend` ser
 
 | Date | Case | Endpoint | total (s) | ttfb (s) | Vercel duration | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-|  | cold (Neon asleep) | /api/health/ |  |  |  |  |
-|  | cold function, Neon awake | /api/health/ |  |  |  |  |
-|  | warm | /api/health/ |  |  |  |  |
-|  | warm | /api/schema/ |  |  |  |  |
+| 2026-12-08 | first call after deploy | /api/health/ | ~1.8 |  |  | measured from a browser in Cairo |
+| 2026-12-08 | warm (5 calls) | /api/health/ | 0.84-0.87 |  |  | new DB connection per request (`CONN_MAX_AGE=0`) |
+| 2026-12-08 | warm | /api/schema/ | 0.20 |  |  | no DB: the gap to /api/health/ is the DB connect |
+| 2026-12-08 | token + me | /api/auth/token/ + /api/auth/me/ | 2.8-5.0 |  |  | password hashing + several DB round trips |
+
+**Finding (2026-12-08):** responses carry `x-vercel-id: fra1::iad1::...`: the edge is Frankfurt but the function runs in **iad1 (Washington)**, while Neon is in **eu-central-1 (Frankfurt)**. Every DB round trip crosses the Atlantic, and each request opens a fresh TLS connection. Fix: Vercel > Settings > Functions > Function Region = `fra1` (Frankfurt) to sit next to Neon, then re-measure. A later experiment: `CONN_MAX_AGE` > 0 with `CONN_HEALTH_CHECKS`, since Fluid compute reuses instances.
 
 ## Limits (free tiers)
 - Vercel Hobby: personal, non-commercial; function max duration 300 s; no local disk; Python cold starts. Services is Beta. Quotas reset monthly.

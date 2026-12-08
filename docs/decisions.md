@@ -133,3 +133,20 @@ Architecture decision records for the School Management System. Newest decisions
   - Open question to verify on the first deploy: static files. Vercel says it serves collected files from its CDN at `STATIC_URL`; whether `/api/static/*` reaches the CDN or the `/api/(.*)` rewrite sends it to the function is untested. Either way WhiteNoise serves them if `staticfiles/` is in the function bundle. If admin/Swagger CSS 404s, adjust (e.g. `WHITENOISE_USE_FINDERS`) and record it here.
   - Entrypoint format (`module:variable`) for a WSGI Django service is inferred from the docs examples (they show ASGI `main:app`); if the build rejects it, remove the `entrypoint` from `vercel.json` and rely on detection through `manage.py` and `WSGI_APPLICATION`.
   - Cold-start and warm timings are measured by hand (docs/deploy.md) and recorded there.
+  - Resolved on the first deploy (2026-12-08): static files under `/api/static/` are served (admin CSS 200). The `module:variable` entrypoint was accepted. `/_next/image` returns 404 under Services, so the frontend uses `images.unoptimized` (PR #8).
+
+## ADR-013: Multi-tenancy is planned (multi-school SaaS)
+
+- Date: 2026-12-08
+- Status: Planned (owner's intent recorded; design decided later, scheduled for v2.1 in CLAUDE.md)
+- Context: The owner plans to make the system multi-tenant, so that several schools share one deployment with isolated data. Today every table holds one implicit school.
+- Options to weigh when it is designed:
+  - **Shared schema with a `school` foreign key** on every tenant-owned model, plus a tenant-scoped manager or queryset and middleware that resolves the tenant from the subdomain or the user. This is the simplest option, works with Neon's pooled connections, and fits the existing role-scoped querysets. The risk is a missed filter leaking data, mitigated by a base `TenantModel`, scoped managers, tests per tenant, and optionally Postgres row-level security.
+  - **Schema per tenant** (django-tenants). This gives strong isolation, but it relies on `search_path` per connection, which conflicts with PgBouncer transaction pooling on Neon's pooled URL, and migrations run once per tenant.
+  - **Database per tenant** (a Neon project or branch each). This gives the strongest isolation, but it is heavy to operate and limited by free-tier quotas.
+  - Leaning: shared schema with a `school` foreign key.
+- Consequences now (cheap to respect, saves a painful migration later):
+  - New uniqueness rules should be written so they can become per-school. Examples: class name, subject name, user email and phone are globally unique today; under tenancy they become unique per school.
+  - Keep data access going through querysets and services that can gain a tenant filter in one place (the role-scoped querysets planned for v0.4).
+  - The demo seed should be able to create a second school.
+- Deployment-change flag (CLAUDE.md): a real multi-school SaaS with paying schools is commercial use, and Vercel Hobby doesn't allow it. The cheapest path is Cloudflare (Next via `@opennextjs/cloudflare`, Django on Python Workers or a Container, Workers Paid $5/month). A demo with sample tenants stays on Hobby.
