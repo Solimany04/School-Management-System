@@ -86,7 +86,7 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 # ASGI_APPLICATION is deliberately NOT set: Vercel prefers ASGI when both are set, and this
-# project is plain sync Django. Vercel's entrypoint is pinned in pyproject.toml ([tool.vercel]).
+# project is plain sync Django. Vercel's entrypoint is pinned in the root vercel.json.
 
 # DATABASE_URL like postgres://user:pass@host:5432/dbname is parsed into Django's dict.
 DATABASES = {

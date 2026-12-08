@@ -119,7 +119,7 @@ Architecture decision records for the School Management System. Newest decisions
 - Status: Accepted
 - Context: v0.2 PR 5 puts the Django API live next to the frontend (ADR-009), on free tiers only (CLAUDE.md budget rule).
 - Decision:
-  - `vercel.json` adds service `backend` (`root: backend/`, `entrypoint: config.wsgi:application`) and the rewrite `/api/(.*)` to it above the frontend catch-all. Per the Services routing docs the service receives the original path (`/api/health/`, not `/health/`), which matches our URLconf, which already lives under `api/`. The entrypoint is also pinned in `backend/pyproject.toml` (`[tool.vercel] entrypoint`), the documented Django mechanism.
+  - `vercel.json` adds service `backend` (`root: backend/`, `entrypoint: config.wsgi:application`) and the rewrite `/api/(.*)` to it above the frontend catch-all. Per the Services routing docs the service receives the original path (`/api/health/`, not `/health/`), which matches our URLconf, which already lives under `api/`. There is deliberately no `backend/pyproject.toml`: when one exists without a `[project]` dependency list, Vercel installs nothing from `requirements.txt` (first preview failed with `No module named 'django'`). pytest and ruff config live in `pytest.ini` and `ruff.toml` instead.
   - WSGI, not ASGI: Vercel prefers ASGI when `ASGI_APPLICATION` is set, so that setting was removed (we have no async code or Channels). `config/asgi.py` stays for later WebSockets work (v1.2).
   - Python 3.13 via `backend/.python-version` (supported: 3.12 default, 3.13, 3.14).
   - Build: no build command. Vercel runs `collectstatic` itself when `STATIC_ROOT` is set. `STORAGES` uses WhiteNoise `CompressedManifestStaticFilesStorage` outside DEBUG (a documented supported backend).

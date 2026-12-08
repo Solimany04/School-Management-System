@@ -1,0 +1,8 @@
+line-length = 100
+target-version = "py313"
+extend-exclude = ["staticfiles", "*/migrations/*"]  # generated code
+
+[lint]
+# E/F = pycodestyle + pyflakes, I = import order, B = bugbear (likely bugs),
+# DJ = Django-specific checks, UP = modernise syntax.
+select = ["E", "F", "I", "B", "DJ", "UP"]
