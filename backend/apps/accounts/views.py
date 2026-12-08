@@ -1,0 +1,69 @@
+from django.contrib.auth import authenticate, login, logout
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
+from drf_spectacular.utils import OpenApiResponse, extend_schema, inline_serializer
+from rest_framework import serializers, status
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+from .serializers import LoginSerializer, RoleTokenObtainPairSerializer, UserSerializer
+
+Detail = inline_serializer("Detail", {"detail": serializers.CharField()})
+
+
+@method_decorator(ensure_csrf_cookie, name="dispatch")  # makes Django set the csrftoken cookie
+class CsrfView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    @extend_schema(responses={204: None}, summary="Set the csrftoken cookie")
+    def get(self, request):
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# DRF's SessionAuthentication only checks CSRF for already-logged-in users, so an anonymous
+# login POST would skip it. csrf_protect forces the check (login CSRF is a real attack).
+@method_decorator(csrf_protect, name="dispatch")
+class LoginView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []  # login must work even if the browser holds a stale session
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"  # rate comes from REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["login"]
+
+    @extend_schema(
+        request=LoginSerializer,
+        responses={200: UserSerializer, 400: Detail, 429: OpenApiResponse(description="Throttled")},
+        summary="Log in with username and password (session cookie)",
+    )
+    def post(self, request):
+        data = LoginSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        user = authenticate(request, **data.validated_data)
+        if user is None:  # same message for unknown user / wrong password: don't leak which
+            return Response(
+                {"detail": "Invalid username or password."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        login(request, user)  # creates the session and rotates the CSRF token
+        return Response(UserSerializer(user).data)
+
+
+class LogoutView(APIView):
+    @extend_schema(request=None, responses={204: None}, summary="Log out (ends the session)")
+    def post(self, request):
+        logout(request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MeView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses=UserSerializer, summary="The current user")
+    def get(self, request):
+        return Response(UserSerializer(request.user).data)
+
+
+class RoleTokenObtainPairView(TokenObtainPairView):
+    serializer_class = RoleTokenObtainPairSerializer

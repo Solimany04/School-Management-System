@@ -1,5 +1,6 @@
 """Django settings. Configuration comes from environment variables (12-factor style)."""
 
+from datetime import timedelta
 from pathlib import Path
 
 import environ
@@ -33,8 +34,11 @@ INSTALLED_APPS = [
     "rest_framework",  # Django REST Framework: API views, serializers
     "django_filters",  # ?field=value filtering for list endpoints
     "drf_spectacular",  # generates the OpenAPI schema + Swagger UI
+    "rest_framework_simplejwt",  # JWT login for services
+    "rest_framework_simplejwt.token_blacklist",  # DB table of revoked refresh tokens
     # Our apps
     "apps.core",
+    "apps.accounts",
 ]
 
 # Middleware = functions wrapping every request/response, run in this order.
@@ -76,10 +80,9 @@ DATABASES = {
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Authentication ---------------------------------------------------------
-# PR 2 adds the custom User model HERE, before the first `migrate`:
-#   AUTH_USER_MODEL = "accounts.User"
-# Changing it after migrations exist is painful, so do NOT migrate a database
-# you want to keep until PR 2 lands (reset with `docker compose down -v`).
+# Our own User model (role field). Must be set before the first `migrate`; changing
+# it later is painful.
+AUTH_USER_MODEL = "accounts.User"
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
@@ -114,8 +117,13 @@ if not DEBUG:
 
 # --- Django REST Framework --------------------------------------------------
 REST_FRAMEWORK = {
-    # PR 2 adds JWTAuthentication next to SessionAuthentication.
-    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
+    # Tried in order: browser session cookie first, then `Authorization: Bearer <jwt>`.
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+    ],
+    # Rates per throttle scope, overridable from the environment (e.g. LOGIN_THROTTLE_RATE=5/min).
+    "DEFAULT_THROTTLE_RATES": {"login": env("LOGIN_THROTTLE_RATE", default="10/min")},
     # Secure by default: every endpoint needs login unless it opts out (e.g. health).
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_FILTER_BACKENDS": [
@@ -128,9 +136,25 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=10),  # short: a stolen access token expires fast
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
+    "ROTATE_REFRESH_TOKENS": True,  # every refresh returns a NEW refresh token...
+    "BLACKLIST_AFTER_ROTATION": True,  # ...and the old one is revoked
+    "UPDATE_LAST_LOGIN": False,  # skip a DB write on every token request
+}
+
 SPECTACULAR_SETTINGS = {
     "TITLE": "School Management System API",
     "DESCRIPTION": "REST API for the School Management System.",
     "VERSION": "0.2.0",
     "SERVE_INCLUDE_SCHEMA": False,  # don't list the schema endpoint inside itself
+    # Document both auth schemes: the session cookie and the JWT bearer header.
+    "SECURITY": [{"cookieAuth": []}, {"jwtAuth": []}],
+    "APPEND_COMPONENTS": {
+        "securitySchemes": {
+            "cookieAuth": {"type": "apiKey", "in": "cookie", "name": "sessionid"},
+            "jwtAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
+        }
+    },
 }

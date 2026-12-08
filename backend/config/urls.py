@@ -11,6 +11,7 @@ urlpatterns = [
         include(
             [
                 path("", include("apps.core.urls")),  # api/health/
+                path("auth/", include("apps.accounts.urls")),  # api/auth/...
                 path("admin/", admin.site.urls),  # Django admin site
                 # OpenAPI schema (machine readable) and Swagger UI (human readable).
                 # Public for now so the docs are viewable without logging in.
