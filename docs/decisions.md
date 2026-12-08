@@ -149,4 +149,4 @@ Architecture decision records for the School Management System. Newest decisions
   - New uniqueness rules should be written so they can become per-school. Examples: class name, subject name, user email and phone are globally unique today; under tenancy they become unique per school.
   - Keep data access going through querysets and services that can gain a tenant filter in one place (the role-scoped querysets planned for v0.4).
   - The demo seed should be able to create a second school.
-- Deployment-change flag (CLAUDE.md): a real multi-school SaaS with paying schools is commercial use, and Vercel Hobby doesn't allow it. The cheapest path is Cloudflare (Next via `@opennextjs/cloudflare`, Django on Python Workers or a Container, Workers Paid $5/month). A demo with sample tenants stays on Hobby.
+- Scope: a portfolio demo with sample schools; commercial use is out of scope (owner, 2026-12-08).
