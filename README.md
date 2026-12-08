@@ -49,7 +49,7 @@ frontend/   Next.js app (UI, typed API client with mocks)
 backend/    Django + DRF API (config/ = project settings, apps/ = Django apps)
 docs/       Decision log (ADRs)
 docker-compose.yml   Local Postgres + Django
-vercel.json          Vercel Services config (frontend now, backend later)
+vercel.json          Vercel Services config (frontend + Django backend); see docs/deploy.md
 ```
 
 ## Running locally
