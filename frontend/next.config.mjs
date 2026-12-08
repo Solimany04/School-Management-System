@@ -2,6 +2,9 @@
 const nextConfig = {
   images: {
     remotePatterns: [{ hostname: "images.pexels.com" }],
+    // Vercel Services (Beta) does not route /_next/image to the Next.js image
+    // optimizer (it returns 404), so serve images as-is. Our icons are tiny PNGs.
+    unoptimized: true,
   },
 
   // Dev only: proxy /api/* to Django so the browser sees ONE origin (cookies
