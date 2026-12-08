@@ -39,6 +39,9 @@ INSTALLED_APPS = [
     # Our apps
     "apps.core",
     "apps.accounts",
+    "apps.academics",
+    "apps.people",
+    "apps.communication",
 ]
 
 # Middleware = functions wrapping every request/response, run in this order.
