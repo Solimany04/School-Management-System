@@ -131,8 +131,7 @@ REST_FRAMEWORK = {
         "rest_framework.filters.SearchFilter",  # ?search=text
         "rest_framework.filters.OrderingFilter",  # ?ordering=name
     ],
-    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
-    "PAGE_SIZE": 10,  # same as ITEM_PER_PAGE in frontend/src/lib/settings.ts
+    "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.StandardPagination",  # page + page_size
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
