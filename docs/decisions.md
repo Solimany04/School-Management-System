@@ -112,3 +112,24 @@ Architecture decision records for the School Management System. Newest decisions
   - Overlap and capacity are application-level checks: a direct `save()` skips them, and the overlap check has a small race window under concurrent writes (a Postgres exclusion constraint would close it; deferred). Capacity is race-safe only through the service.
   - Removing the `Student.grade` column means the API's `gradeId` is computed (`class.grade_id`) when serializers arrive in v0.4.
   - The API maps `first_name`/`last_name` to the frontend's `name`/`surname`, and profile/user ids are the same integer (the frontend types currently use string ids for people).
+
+## ADR-012: Deploy Django on Vercel Services with Neon
+
+- Date: 2026-12-08
+- Status: Accepted
+- Context: v0.2 PR 5 puts the Django API live next to the frontend (ADR-009), on free tiers only (CLAUDE.md budget rule).
+- Decision:
+  - `vercel.json` adds service `backend` (`root: backend/`, `entrypoint: config.wsgi:application`) and the rewrite `/api/(.*)` to it above the frontend catch-all. Per the Services routing docs the service receives the original path (`/api/health/`, not `/health/`), which matches our URLconf, which already lives under `api/`. The entrypoint is also pinned in `backend/pyproject.toml` (`[tool.vercel] entrypoint`), the documented Django mechanism.
+  - WSGI, not ASGI: Vercel prefers ASGI when `ASGI_APPLICATION` is set, so that setting was removed (we have no async code or Channels). `config/asgi.py` stays for later WebSockets work (v1.2).
+  - Python 3.13 via `backend/.python-version` (supported: 3.12 default, 3.13, 3.14).
+  - Build: no build command. Vercel runs `collectstatic` itself when `STATIC_ROOT` is set. `STORAGES` uses WhiteNoise `CompressedManifestStaticFilesStorage` outside DEBUG (a documented supported backend).
+  - Hosts: `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` from env plus `VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_PROJECT_PRODUCTION_URL` (domain only, no scheme) so production and preview URLs work with no manual edits. A custom domain is added through env.
+  - Database: Neon pooled `DATABASE_URL` at runtime with `DB_POOLER=True`: `CONN_MAX_AGE=0`, `DISABLE_SERVER_SIDE_CURSORS=True` (Django docs: required under transaction pooling) and psycopg `prepare_threshold=None` (no server-side prepared statements across pooled connections). `sslmode=require` comes from Neon's string (`DB_SSLMODE` forces it otherwise).
+  - Migrations are never run on deploy or cold start. They run from a developer machine with `backend/scripts/manage_remote.sh migrate` against Neon's direct `DATABASE_URL_UNPOOLED`; CI takes over in v0.3. `seed_demo` runs the same way.
+  - Logging goes to stdout via the root logger.
+- Deployment-change flags (CLAUDE.md): none. Everything fits Vercel Hobby and Neon free: no Redis, no always-on worker, no job over 300 s, no paid service. Watch Neon free compute hours (the database auto-suspends when idle) and record any quota surprise here.
+- Consequences:
+  - Services is Beta (ADR-009); fallback is two Vercel projects with a frontend rewrite to the backend.
+  - Open question to verify on the first deploy: static files. Vercel says it serves collected files from its CDN at `STATIC_URL`; whether `/api/static/*` reaches the CDN or the `/api/(.*)` rewrite sends it to the function is untested. Either way WhiteNoise serves them if `staticfiles/` is in the function bundle. If admin/Swagger CSS 404s, adjust (e.g. `WHITENOISE_USE_FINDERS`) and record it here.
+  - Entrypoint format (`module:variable`) for a WSGI Django service is inferred from the docs examples (they show ASGI `main:app`); if the build rejects it, remove the `entrypoint` from `vercel.json` and rely on detection through `manage.py` and `WSGI_APPLICATION`.
+  - Cold-start and warm timings are measured by hand (docs/deploy.md) and recorded there.
