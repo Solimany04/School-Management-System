@@ -4,12 +4,12 @@ testpaths = ["tests"]
 # pytest-env: "D:" sets a variable only if it is not already set. Settings need a SECRET_KEY.
 # WhiteNoise warns when staticfiles/ does not exist (only created by collectstatic).
 filterwarnings = ["ignore:No directory at"]
-env = ["D:SECRET_KEY=test-only-insecure-key", "D:DEBUG=True"]
+env = ["D:SECRET_KEY=test-only-insecure-key-at-least-32-bytes", "D:DEBUG=True"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-extend-exclude = ["staticfiles"]
+extend-exclude = ["staticfiles", "*/migrations/*"]  # generated code
 
 [tool.ruff.lint]
 # E/F = pycodestyle + pyflakes, I = import order, B = bugbear (likely bugs),

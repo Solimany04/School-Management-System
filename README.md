@@ -71,7 +71,27 @@ docker compose up --build
 
 Run the tests inside the container: `docker compose exec backend pytest`. Lint: `docker compose exec backend ruff check .`.
 
-> **Do not run `migrate` yet.** The custom `User` model arrives in PR 2 of v0.2 and must exist before the first migration. If you already migrated, reset the database with `docker compose down -v`.
+Apply migrations and create the first admin (the `role` is set to `admin` automatically for superusers):
+
+```bash
+docker compose exec backend python manage.py migrate
+docker compose exec backend python manage.py createsuperuser
+```
+
+> The custom `User` model now exists, so migrating is safe. If you migrated a database during PR 1 (before `accounts` existed), reset it once with `docker compose down -v`.
+
+### Authentication
+
+Two ways in, both under `/api/auth/` (see Swagger for the exact shapes):
+
+**Browser: session cookie + CSRF.** The browser only talks to one origin (Next.js proxies `/api/*`).
+
+1. `GET /api/auth/csrf/` sets the `csrftoken` cookie (204).
+2. `POST /api/auth/login/` with `{"username", "password"}` and the header `X-CSRFToken: <csrftoken cookie>` sets the httpOnly `sessionid` cookie and returns the current user. Bad credentials give 400; login is throttled (default `10/min`, env `LOGIN_THROTTLE_RATE`).
+3. `GET /api/auth/me/` returns `{id, username, role, first_name, last_name, email}`. `POST /api/auth/logout/` returns 204. Not logged in gives 403 (session auth is first, so DRF has no `WWW-Authenticate` header to justify 401).
+4. Every unsafe request (POST/PUT/PATCH/DELETE) must send `X-CSRFToken`. Django rotates the token on login, so re-read the cookie afterwards.
+
+**Services (AI agent, future mobile): JWT.** `POST /api/auth/token/` returns `access` (10 min, contains a `role` claim) and `refresh` (1 day). `POST /api/auth/token/refresh/` rotates the refresh token and revokes the old one; `POST /api/auth/token/blacklist/` revokes one explicitly. Send `Authorization: Bearer <access>`.
 
 ### Frontend talking to Django
 
