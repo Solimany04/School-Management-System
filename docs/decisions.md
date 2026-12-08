@@ -78,3 +78,18 @@ Architecture decision records for the School Management System. Newest decisions
 - Context: One origin for the Next.js frontend and the Django API keeps session cookies simple (no cross-site setup). Vercel Services (Beta) runs several services, each with a root directory, in one Vercel project and routes paths between them (`/api/*` to Django, the rest to Next.js).
 - Decision: Use Vercel Services. The root `vercel.json` defines the `frontend` service (root `frontend/`); the backend service is added in a later v0.2 PR. It is available on Hobby at no cost, so the budget rule is respected (no Vercel Pro, no new paid provider).
 - Consequences: Services is Beta, so configuration or behaviour may change or break. Fallback: two separate Vercel projects (frontend and backend) with the frontend rewriting `/api/*` to the backend, which keeps the single-origin cookie setup. Record any Beta-related breakage here.
+
+## ADR-010: Custom User with role field; hybrid session + JWT auth
+
+- Date: 2026-12-08
+- Status: Accepted
+- Context: Four roles (admin, teacher, student, parent) need server-side authorization, and the browser and non-browser clients authenticate differently. The user model must be custom before the first migration.
+- Decision:
+  - `accounts.User(AbstractUser)` with `role` (`TextChoices`, indexed) and `updated_at`. Primary keys are integers (`BigAutoField`) everywhere, by owner decision. There is no default role: `create_user` requires one, and `create_superuser` forces `admin`, so a forgotten role fails loudly instead of silently granting access. Profile models (Teacher, Student, ...) link one-to-one to `User` and arrive in PR 3.
+  - Browser: Django session cookie plus CSRF. `login` is wrapped in `csrf_protect` because DRF only enforces CSRF for already authenticated users. Login is throttled with `ScopedRateThrottle` (rate from env).
+  - Services: `djangorestframework-simplejwt` 5.5.1 (access 10 min, refresh 1 day, rotation with blacklist, `role` claim). Authentication classes are `[SessionAuthentication, JWTAuthentication]`.
+  - Role helpers `IsAdmin`, `IsTeacher`, `IsStudent`, `IsParent` and `HasRole(*roles)` in `apps/accounts/permissions.py`.
+- Consequences:
+  - Unauthenticated requests get 403, not 401, because the first authentication class (session) sends no `WWW-Authenticate` header. The frontend must treat both as "not logged in". Putting JWT first would give 401 but change the browser behaviour.
+  - The blacklist app adds two tables and a DB write per refresh.
+  - simplejwt 5.5.1 does not list Django 6 in its classifiers but requires only `django>=4.2`; the test suite passes on Django 6.1.
