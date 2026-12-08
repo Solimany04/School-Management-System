@@ -1,11 +1,10 @@
-import Link from "next/link"
+import { api } from "@/lib/api";
+import { redirect } from "next/navigation";
 
-const Homepage = () => {
-  return (
-    <div className=''><p>Home</p>
-    <Link href={`/admin`} className="p-4 bg-AbduhSky m-2">go to admin</Link>
-    </div>
-  )
-}
+// Home sends each user to the dashboard for their role.
+const Homepage = async () => {
+  const user = await api.auth.getCurrentUser();
+  redirect(`/${user.role}`);
+};
 
-export default Homepage
+export default Homepage;
