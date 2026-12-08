@@ -46,6 +46,14 @@ DEMO_PASSWORD='<same value as in Vercel>' ./scripts/manage_remote.sh seed_demo -
 ./scripts/manage_remote.sh showmigrations | grep '\[ \]' || echo "all applied"
 ```
 The helper refuses a `-pooler` URL, sets `DEBUG=False` and `sslmode=require`. Equivalent without the helper: `DATABASE_URL=<unpooled> DEBUG=False SECRET_KEY=x python manage.py migrate`.
+**On Windows (PowerShell), with Docker Desktop**, you don't need a local Python. This runs the helper inside the backend image:
+```powershell
+$env:NEON_DIRECT_URL = '<DATABASE_URL_UNPOOLED value>'
+docker compose run --rm --no-deps -e NEON_DIRECT_URL backend bash scripts/manage_remote.sh migrate
+docker compose run --rm --no-deps -e NEON_DIRECT_URL -e DEMO_PASSWORD='<same value as in Vercel>' backend bash scripts/manage_remote.sh seed_demo --yes-really
+```
+`--no-deps` skips the local Postgres container. The connection string stays in your shell, never in a file.
+
 Re-run `migrate` after every deploy that adds migrations (before or right after the deploy; additive migrations are safe in either order). CI will take over this step in v0.3. `seed_demo` is safe to re-run; changing `DEMO_PASSWORD` and re-running updates the demo logins.
 
 ### 6. Verify
