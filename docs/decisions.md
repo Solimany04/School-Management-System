@@ -93,3 +93,22 @@ Architecture decision records for the School Management System. Newest decisions
   - Unauthenticated requests get 403, not 401, because the first authentication class (session) sends no `WWW-Authenticate` header. The frontend must treat both as "not logged in". Putting JWT first would give 401 but change the browser behaviour.
   - The blacklist app adds two tables and a DB write per refresh.
   - simplejwt 5.5.1 does not list Django 6 in its classifiers but requires only `django>=4.2`; the test suite passes on Django 6.1.
+
+## ADR-011: Domain model: ported from the tutorial with integrity rules
+
+- Date: 2026-12-08
+- Status: Accepted (owner approved all five data-model choices, 2026-12-08)
+- Context: The tutorial's Prisma schema has separate identity columns per profile, a redundant `Student.grade`, and a `Result` that can have both or neither of exam/assignment. Django apps: `core` (base model, enums), `accounts`, `people` (Parent, Teacher, Student), `academics` (Grade, SchoolClass, Subject, Lesson, Exam, Assignment, Result, Attendance), `communication` (Event, Announcement).
+- Decision:
+  - Identity on `User` only (`first_name` = name, `last_name` = surname, `email`). Profiles hold only profile data. There is no Admin table: `role=admin` covers it. A conditional unique constraint makes `User.email` unique when it is not blank (the tutorial had unique emails).
+  - Profile primary key is the user: `user = OneToOneField(User, primary_key=True)`, so profile id equals user id. A profile's `clean()` rejects a user whose role does not match the profile type.
+  - `Student.grade` is dropped; `Student.grade` is a property reading `school_class.grade`, so it can never disagree with the class.
+  - `Lesson.start_time`/`end_time` are `TimeField` plus a `day`: a lesson is a weekly timetable slot, not a dated event. Dated things (exams, assignments, events) use `DateTimeField`.
+  - `Result` has a CheckConstraint `result_exactly_one_source` (exactly one of exam/assignment), a score range 0..100, and conditional unique constraints (student, exam) and (student, assignment). `Attendance` is unique per (student, lesson, date).
+  - `created_at`/`updated_at` on every domain model via the abstract `TimeStampedModel`. Integer (BigAutoField) primary keys.
+  - Where validation lives: (1) DB constraints for rules about one row or a unique key (checks, uniqueness): they hold even for raw SQL, bulk operations and future code paths. (2) `Model.clean()` (run by `full_clean()`) for rules that need other rows or related objects: lesson overlap per class/teacher, class capacity, attendance/result student belongs to the lesson's class, role matches profile. `save()` does not call `clean()`, so serializers and services must call `full_clean()`. (3) Services (`apps/people/services.py`) for multi-row workflows: user + profile creation in one `transaction.atomic()`, and `select_for_update()` on the class row before the capacity count so concurrent requests cannot both take the last seat.
+  - Deletion: people are never hard-deleted in normal use; deactivate the `User` (`is_active=False`). Other rows use hard delete with explicit `on_delete`: `PROTECT` where history matters (a class/parent with students, a subject or teacher with lessons, a grade with classes), `CASCADE` for dependants (lesson to exams/attendance, exam to results), `SET_NULL` for a class supervisor. Revisit soft delete in v1.1 together with the audit log.
+- Consequences:
+  - Overlap and capacity are application-level checks: a direct `save()` skips them, and the overlap check has a small race window under concurrent writes (a Postgres exclusion constraint would close it; deferred). Capacity is race-safe only through the service.
+  - Removing the `Student.grade` column means the API's `gradeId` is computed (`class.grade_id`) when serializers arrive in v0.4.
+  - The API maps `first_name`/`last_name` to the frontend's `name`/`surname`, and profile/user ids are the same integer (the frontend types currently use string ids for people).

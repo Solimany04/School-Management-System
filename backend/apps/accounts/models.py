@@ -1,5 +1,6 @@
 from django.contrib.auth.models import AbstractUser, UserManager
 from django.db import models
+from django.db.models import Q
 
 
 class Role(models.TextChoices):
@@ -32,6 +33,14 @@ class User(AbstractUser):
     updated_at = models.DateTimeField(auto_now=True)  # set on every save(); costs one column
 
     objects = AccountManager()
+
+    class Meta(AbstractUser.Meta):
+        constraints = [
+            # Conditional unique: emails are optional (''), but a given email can be used once.
+            models.UniqueConstraint(
+                fields=["email"], condition=~Q(email=""), name="user_email_unique_if_set"
+            ),
+        ]
 
     def __str__(self):
         return f"{self.username} ({self.role})"
