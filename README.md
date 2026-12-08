@@ -90,6 +90,28 @@ docker compose exec backend python manage.py createsuperuser
 
 > The custom `User` model now exists, so migrating is safe. If you migrated a database during PR 1 (before `accounts` existed), reset it once with `docker compose down -v`.
 
+### Demo data
+
+Fill the database with a small demo school (6 grades, 12 classes, 15 teachers, 25 parents, 50 students, a weekly timetable, exams, assignments, results, four weeks of attendance, events and announcements):
+
+```bash
+docker compose exec backend python manage.py seed_demo
+```
+
+The same logins as the frontend mocks are created (password `demo12345` locally; see below):
+
+| Role | Username |
+| --- | --- |
+| admin | `admin1` (also a Django admin superuser) |
+| teacher | `teacher1` |
+| student | `student1` |
+| parent | `parent1` (parent of `student1`) |
+
+- Safe to run again: it only adds what is missing. Data is deterministic (random seed 42) and dates are relative to today.
+- `DEMO_PASSWORD` sets the password of every demo user. Without it the default `demo12345` is used only when `DEBUG=True`; otherwise the command refuses to run.
+- `--reset` deletes the demo rows (by their known usernames and names; your own data is left alone) and recreates them. It needs `DEBUG=True` or `--yes-really`, so it cannot hit a deployed database by accident.
+- `--small` creates a tiny dataset (used by the tests).
+
 ### Authentication
 
 Two ways in, both under `/api/auth/` (see Swagger for the exact shapes):

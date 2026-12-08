@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "apps.academics",
     "apps.people",
     "apps.communication",
+    "apps.demo",  # seed_demo management command only (no models)
 ]
 
 # Middleware = functions wrapping every request/response, run in this order.
