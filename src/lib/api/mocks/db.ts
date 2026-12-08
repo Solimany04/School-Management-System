@@ -1,5 +1,5 @@
 /**
- * In-memory mock database, shaped like the tutorial's prisma/seed.ts
+ * In-memory mock database, shaped like the tutorial's seed script
  * (safak/full-stack-school) but with readable demo data.
  *
  * It lives on `globalThis` so Next.js dev reloads and separate server bundles

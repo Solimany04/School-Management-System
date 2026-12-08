@@ -315,6 +315,7 @@ const students = {
           db.lessons.some((l) => l.teacherId === p.filters!.teacherId && l.classId === s.classId)
       )
       .filter((s) => !p.filters?.classId || s.classId === Number(p.filters.classId))
+      .filter((s) => !p.filters?.parentId || s.parentId === p.filters.parentId)
       .map((s) => ({ ...s, class: db.classes.find((c) => c.id === s.classId)! }));
     return paginate(rows, p);
   },
