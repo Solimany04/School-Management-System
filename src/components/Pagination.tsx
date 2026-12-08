@@ -33,7 +33,7 @@ const Pagination = ({ page, count }: { page: number; count: number }) => {
             return (
               <button
                 key={pageIndex}
-                className={`px-2 rounded-sm ${
+                className={`px-2 rounded-xs ${
                   page === pageIndex ? "bg-AbduhSky" : ""
                 }`}
                 onClick={() => {
