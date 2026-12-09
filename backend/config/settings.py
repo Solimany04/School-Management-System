@@ -167,6 +167,9 @@ if not DEBUG:
     SECURE_HSTS_SECONDS = env.int("SECURE_HSTS_SECONDS", default=3600)
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = False  # opt in deliberately once the domain is final
+    # `check --deploy` warns about the line above. Preloading needs a domain we own (not
+    # *.vercel.app), so the warning is expected; silenced so CI can fail on every other warning.
+    SILENCED_SYSTEM_CHECKS = ["security.W021"]
 
 # --- Django REST Framework --------------------------------------------------
 REST_FRAMEWORK = {
