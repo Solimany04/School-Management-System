@@ -58,7 +58,7 @@ This calls `manage.py` directly instead of `manage_remote.sh`. (Before `.gitattr
 Since v0.3 the production pipeline runs `migrate` before every deploy (see **CI/CD** below), so the manual commands above are only for the first setup, `seed_demo`, and emergencies. `seed_demo` is safe to re-run; changing `DEMO_PASSWORD` and re-running updates the demo logins.
 
 ### 6. Verify
-1. `https://<your-domain>/api/health/` returns `{"status":"ok"}` (503 `db_unavailable` = check `DATABASE_URL`).
+1. `https://<your-domain>/api/health/` returns `{"status":"ok","version":"<app version>"}` (503 `db_unavailable` = check `DATABASE_URL`).
 2. `https://<your-domain>/api/docs/` shows Swagger UI.
 3. `https://<your-domain>/api/admin/login/` renders with CSS (checks static files under `/api/static/`).
 4. Log in as `admin1` (Django admin at `/api/admin/`, or Swagger: `GET /api/auth/csrf/`, then `POST /api/auth/login/` with the `X-CSRFToken` header). Then `GET /api/auth/me/` returns role `admin`.
@@ -72,6 +72,7 @@ Preview deployments get their own `*.vercel.app` URL, which Django trusts throug
 - `.github/workflows/deploy-production.yml` runs when CI passes on `main`: `migrate` against Neon's direct URL, then `vercel deploy --prod`, then a `/api/health/` smoke test. Actions > Deploy production > **Run workflow** re-deploys by hand.
 - `.github/workflows/preview.yml` runs on every PR from this repo: creates (or reuses) Neon branch `preview/pr-<n>` from production, migrates it, runs `vercel deploy` with `DATABASE_URL` overridden to the branch's pooled URL, and comments the link on the PR. Closing the PR deletes the branch; Neon also expires it after 14 days as a safety net (the next push recreates it).
 - `vercel.json` sets `git.deploymentEnabled: false`, so Vercel never deploys on its own; these two workflows are the only way anything ships.
+- `.github/workflows/demo-reset.yml` (v1.0) runs every night at 01:00 UTC (03:00 Cairo) and by hand (Actions > Demo reset > **Run workflow**): `seed_demo --wipe --yes-really` against production. It deletes all school data and every account except non-demo superusers, then reseeds, in one transaction. Shares the `deploy-production` concurrency group, so it never overlaps a migration. GitHub pauses scheduled workflows after 60 days without commits; re-enable it from the Actions tab.
 - If the Neon integration in Vercel has its own "create a branch per preview" option turned on, turn it off: the workflow owns preview branches.
 
 ### One-time setup (GitHub repo > Settings)
@@ -79,7 +80,7 @@ Preview deployments get their own `*.vercel.app` URL, which Django trusts throug
    - `VERCEL_TOKEN`: create at vercel.com > Account Settings > Tokens (scope: your Hobby account; set an expiry and note it).
    - `VERCEL_PROJECT_ID`: Vercel > project > Settings > General > Project ID (`prj_...`).
    - `VERCEL_ORG_ID`: Vercel > Account Settings > General > your ID (`team_...`). The pair also appears in `.vercel/project.json` after `vercel link`.
-2. **Environments > New environment** `production`. Under *Environment secrets* add `NEON_DIRECT_URL` = the `DATABASE_URL_UNPOOLED` value (the host without `-pooler`). Optional: *Deployment branches and tags* > Selected branches > `main`.
+2. **Environments > New environment** `production`. Under *Environment secrets* add `NEON_DIRECT_URL` = the `DATABASE_URL_UNPOOLED` value (the host without `-pooler`), and `DEMO_PASSWORD` = the same value as in Vercel (used by the nightly demo reset). Optional: *Deployment branches and tags* > Selected branches > `main`.
 3. For previews: repository secret `NEON_API_KEY` (Neon console > Account settings > API keys) and repository **variable** `NEON_PROJECT_ID` (Neon > project > Settings > General, e.g. `cool-name-123456`).
 4. Optional: repository variable `PRODUCTION_URL` if the site moves to a custom domain (the smoke test uses it).
 

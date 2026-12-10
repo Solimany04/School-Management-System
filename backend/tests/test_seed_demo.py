@@ -115,3 +115,31 @@ def test_reset_keeps_unrelated_data(seed, factory):
     other = factory.student()
     seed("--reset", "--yes-really")
     assert Student.objects.filter(pk=other.pk).exists()
+
+
+def test_wipe_refused_without_debug_or_flag(seed):
+    seed()
+    with pytest.raises(CommandError, match="--yes-really"):
+        seed("--wipe")
+
+
+def test_wipe_removes_visitor_changes_and_rebuilds(seed, factory):
+    """The nightly demo reset: whatever visitors did, the demo comes back exactly as seeded."""
+    seed()
+    first = counts()
+    demo_class = SchoolClass.objects.order_by("pk").first()
+    factory.student(school_class=demo_class)  # would block --reset (PROTECT)
+    demo_class.name = "Renamed by a visitor"
+    demo_class.save()
+    User.objects.filter(username="teacher1").update(is_active=False)  # "deleted" in the UI
+    seed("--wipe", "--yes-really")
+    assert counts() == first
+    assert User.objects.get(username="teacher1").is_active
+    assert not SchoolClass.objects.filter(name="Renamed by a visitor").exists()
+
+
+def test_wipe_keeps_the_owners_superuser(seed):
+    seed()
+    owner = User.objects.create_superuser("owner", "owner@example.com", "x")
+    seed("--wipe", "--yes-really")
+    assert User.objects.filter(pk=owner.pk).exists()

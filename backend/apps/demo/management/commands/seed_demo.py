@@ -61,14 +61,21 @@ class Command(BaseCommand):
         parser.add_argument(
             "--yes-really",
             action="store_true",
-            help="Allow --reset when DEBUG is off (e.g. against the deployed database).",
+            help="Allow --reset / --wipe when DEBUG is off (e.g. against the deployed database).",
+        )
+        parser.add_argument(
+            "--wipe",
+            action="store_true",
+            help="Delete ALL school data and every account except non-demo superusers first. "
+            "For the public demo database only (the nightly demo reset uses it).",
         )
         parser.add_argument("--small", action="store_true", help="Tiny dataset (used by tests).")
 
     def handle(self, *args, **options):
         password = self._demo_password()
-        if options["reset"] and not (settings.DEBUG or options["yes_really"]):
-            raise CommandError("--reset deletes data. It needs DEBUG=True or --yes-really.")
+        destructive = options["reset"] or options["wipe"]
+        if destructive and not (settings.DEBUG or options["yes_really"]):
+            raise CommandError("--reset/--wipe delete data. They need DEBUG=True or --yes-really.")
 
         scale = SMALL if options["small"] else FULL
         today = timezone.localdate()
@@ -77,7 +84,9 @@ class Command(BaseCommand):
 
         # atomic(): all-or-nothing. A failure halfway rolls back everything below.
         with transaction.atomic():
-            if options["reset"]:
+            if options["wipe"]:
+                self._wipe(plan)
+            elif options["reset"]:
                 self._reset(plan)
             self._seed(plan, password, today)
         self._summary(before, password)
@@ -111,6 +120,25 @@ class Command(BaseCommand):
         Announcement.objects.filter(
             title__in=[a[0] for a in plan.announcements], school_class=None
         ).delete()
+
+    def _wipe(self, plan: Plan) -> None:
+        """Delete everything visitors could have added or changed on the public demo.
+
+        `--reset` only removes rows the plan names, so a student a visitor added to a demo class
+        (PROTECT) or a renamed class would survive or even block it. On the demo database
+        everything is demo data, so delete it all. Superusers that are not demo logins (the
+        owner's own account) are kept. Order: students and parents before classes (PROTECT),
+        classes before teachers (lessons), then the rest.
+        """
+        User.objects.filter(role="student").delete()  # cascades profiles, results, attendance
+        User.objects.filter(role="parent").delete()  # after their children (PROTECT)
+        SchoolClass.objects.all().delete()  # cascades lessons, exams, assignments, attendance
+        Event.objects.all().delete()
+        Announcement.objects.all().delete()
+        keep = User.objects.filter(is_superuser=True).exclude(username__in=plan.admins)
+        User.objects.exclude(pk__in=keep).delete()  # teachers, demo admins, any other account
+        Subject.objects.all().delete()
+        Grade.objects.all().delete()
 
     # ---- seed -----------------------------------------------------------------------------
 
