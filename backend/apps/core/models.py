@@ -38,3 +38,11 @@ def school_weekday(day: date) -> "Weekday | None":
     offset = (day - week_start(day)).days  # 0 = Sunday .. 6 = Saturday
     days = list(Weekday)
     return days[offset] if offset < len(days) else None
+
+
+def weekday_order(field: str = "day"):
+    """Sort key for a Weekday column in school order (Sunday first), not alphabetical."""
+    return models.Case(
+        *(models.When(**{field: day}, then=i) for i, day in enumerate(Weekday.values)),
+        output_field=models.IntegerField(),
+    )

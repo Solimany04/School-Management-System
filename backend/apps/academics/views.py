@@ -4,6 +4,7 @@ from rest_framework import generics
 
 from apps.accounts.models import Role
 from apps.core.api import RolePermission, ScopedModelViewSet
+from apps.core.models import weekday_order
 
 from .filters import (
     AssignmentFilter,
@@ -156,4 +157,6 @@ class LessonLookupView(LookupView):
         qs = super().get_queryset()
         if self.request.user.role == Role.TEACHER:
             qs = qs.taught_by(self.request.user)
-        return qs
+        # Alphabetical for the dropdown; the same lesson name repeats across the
+        # week, so break ties in timetable order (Sunday first).
+        return qs.order_by("name", weekday_order(), "start_time")

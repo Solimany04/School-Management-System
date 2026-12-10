@@ -113,9 +113,12 @@ class LessonSerializer(CleanModelSerializer):
 
 
 class LessonLookupSerializer(serializers.ModelSerializer):
+    classId = serializers.IntegerField(source="school_class_id", read_only=True)
+    startTime = serializers.TimeField(source="start_time", format="%H:%M", read_only=True)
+
     class Meta:
         model = Lesson
-        fields = ["id", "name"]
+        fields = ["id", "name", "classId", "day", "startTime"]
 
 
 class _LessonOwnedSerializer(CleanModelSerializer):

@@ -271,3 +271,27 @@ def test_attendance_scoping_and_filters(people, client_for, mine, factory):
     assert ids(client_for(people.parent).get("/api/attendance/")) == [mine_row.pk]
     res = client_for(people.admin).get("/api/attendance/", {"present": "false"})
     assert res.json()["count"] == 1
+
+
+def test_lesson_lookup_is_alphabetical_then_timetable_order(people, client_for, factory):
+    for name, day, hour in [
+        ("Math", "MONDAY", 9),
+        ("Art", "THURSDAY", 8),
+        ("Math", "SUNDAY", 10),
+        ("Math", "SUNDAY", 8),
+    ]:
+        factory.lesson(
+            name=name,
+            day=day,
+            start_time=time(hour),
+            end_time=time(hour, 45),
+            school_class=people.school_class,
+        )
+    rows = client_for(people.admin).get("/api/lookups/lessons/").json()
+    assert [(r["name"], r["day"], r["startTime"]) for r in rows] == [
+        ("Art", "THURSDAY", "08:00"),
+        ("Math", "SUNDAY", "08:00"),
+        ("Math", "SUNDAY", "10:00"),
+        ("Math", "MONDAY", "09:00"),
+    ]
+    assert rows[0]["classId"] == people.school_class.pk
