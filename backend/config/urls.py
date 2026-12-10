@@ -13,6 +13,7 @@ urlpatterns = [
                 path("", include("apps.core.urls")),  # api/health/
                 path("auth/", include("apps.accounts.urls")),  # api/auth/...
                 path("", include("apps.academics.urls")),  # api/grades|subjects|classes/
+                path("", include("apps.people.urls")),  # api/teachers|students|parents/
                 path("lookups/", include("apps.academics.lookup_urls")),  # dropdown options
                 path("admin/", admin.site.urls),  # Django admin site
                 # OpenAPI schema (machine readable) and Swagger UI (human readable).

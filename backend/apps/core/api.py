@@ -97,19 +97,26 @@ class CleanModelSerializer(serializers.ModelSerializer):
         try:
             instance.full_clean()
         except DjangoValidationError as e:
-            raise serializers.ValidationError(self._api_errors(e)) from e
+            raise serializers.ValidationError(api_errors(self, e)) from e
         instance.save()
         for name, value in m2m.items():
             getattr(instance, name).set(value)
         return instance
 
-    def _api_errors(self, error):
-        # Model field name -> API field name, e.g. "school_class" -> "classId".
-        to_api = {f.source: name for name, f in self.fields.items() if not f.read_only}
-        if not hasattr(error, "error_dict"):
-            return {"non_field_errors": error.messages}
-        out = {}
-        for field, messages in error.message_dict.items():
-            key = "non_field_errors" if field == "__all__" else to_api.get(field, field)
-            out.setdefault(key, []).extend(messages)
-        return out
+
+def api_errors(serializer, error):
+    """Turn a Django ValidationError into DRF's `{apiField: [messages]}` shape.
+
+    Model errors are keyed by model field (`school_class`, `first_name`); the client only
+    knows API names (`classId`, `name`), so map them using each field's `source`.
+    """
+    to_api = {
+        f.source.split(".")[-1]: name for name, f in serializer.fields.items() if not f.read_only
+    }
+    if not hasattr(error, "error_dict"):
+        return {"non_field_errors": error.messages}
+    out = {}
+    for field, messages in error.message_dict.items():
+        key = "non_field_errors" if field == "__all__" else to_api.get(field, field)
+        out.setdefault(key, []).extend(messages)
+    return out
