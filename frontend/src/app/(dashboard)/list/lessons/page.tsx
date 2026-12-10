@@ -1,9 +1,10 @@
+import { requireUser } from "@/lib/auth";
 import FormContainer from "@/components/FormContainer";
 import Pagination from "@/components/Pagination";
 import Table from "@/components/Table";
 import TableSearch from "@/components/TableSearch";
 import { api } from "@/lib/api";
-import type { LessonListItem as LessonList } from "@/lib/api";
+import type { Lesson as LessonList } from "@/lib/api";
 import Image from "next/image";
 
 const LessonListPage = async ({
@@ -12,7 +13,7 @@ const LessonListPage = async ({
   searchParams: Promise<{ [key: string]: string | undefined }>;
 }) => {
 
-const { role } = await api.auth.getCurrentUser();
+const { role } = await requireUser();
 
 
 const columns = [

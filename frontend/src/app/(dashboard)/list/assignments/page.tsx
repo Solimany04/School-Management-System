@@ -1,9 +1,10 @@
+import { requireUser } from "@/lib/auth";
 import FormModal from "@/components/FormModal";
 import Pagination from "@/components/Pagination";
 import Table from "@/components/Table";
 import TableSearch from "@/components/TableSearch";
 import { api } from "@/lib/api";
-import type { AssignmentListItem as AssignmentList } from "@/lib/api";
+import type { Assignment as AssignmentList } from "@/lib/api";
 import Image from "next/image";
 
 const AssignmentListPage = async ({
@@ -12,7 +13,7 @@ const AssignmentListPage = async ({
   searchParams: Promise<{ [key: string]: string | undefined }>;
 }) => {
 
-  const { role } = await api.auth.getCurrentUser();
+  const { role } = await requireUser();
   
   
   const columns = [

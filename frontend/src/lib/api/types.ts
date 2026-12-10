@@ -1,92 +1,109 @@
 /**
- * Entity types for the School Management System API.
+ * Types for the School Management System API (Django REST Framework, camelCase JSON).
  *
- * Mirrors the tutorial's database schema (safak/full-stack-school), camelCase.
- * This is the contract the Django API (v0.2+) is expected to satisfy.
- * All timestamps are ISO 8601 strings, as they would arrive over JSON.
+ * They mirror the DRF serializers in backend/apps (each app has a serializers.py). All ids are integers;
+ * a person's id is their user id. Date-times are ISO 8601 strings, dates are
+ * "YYYY-MM-DD" and lesson times are "HH:MM:SS".
  */
 
 export const SEXES = ["MALE", "FEMALE"] as const;
 export type Sex = (typeof SEXES)[number];
 
-export const WEEKDAYS = [
-  "MONDAY",
-  "TUESDAY",
-  "WEDNESDAY",
-  "THURSDAY",
-  "FRIDAY",
-] as const;
+/** School days in order. The school week runs Sunday to Thursday. */
+export const WEEKDAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY"] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 
 export type Role = "admin" | "teacher" | "student" | "parent";
 
-// ---------------------------------------------------------------- entities
+// ---------------------------------------------------------------- shared shapes
 
-export type Admin = {
-  id: string;
-  username: string;
-};
-
-export type Student = {
-  id: string;
-  username: string;
-  name: string;
-  surname: string;
-  email: string | null;
-  phone: string | null;
-  address: string;
-  img: string | null;
-  bloodType: string;
-  sex: Sex;
-  createdAt: string;
-  birthday: string;
-  parentId: string;
-  classId: number;
-  gradeId: number;
-};
-
-export type Teacher = {
-  id: string;
-  username: string;
-  name: string;
-  surname: string;
-  email: string | null;
-  phone: string | null;
-  address: string;
-  img: string | null;
-  bloodType: string;
-  sex: Sex;
-  createdAt: string;
-  birthday: string;
-};
-
-export type Parent = {
-  id: string;
-  username: string;
-  name: string;
-  surname: string;
-  email: string | null;
-  phone: string;
-  address: string;
-  createdAt: string;
-};
-
-export type Grade = {
-  id: number;
-  level: number;
-};
-
-export type Class = {
+/** `{id, name, surname}`: a person embedded in another resource. */
+export type PersonSummary = { id: number; name: string; surname: string };
+export type SubjectRef = { id: number; name: string };
+export type ClassRef = {
   id: number;
   name: string;
   capacity: number;
-  supervisorId: string | null;
   gradeId: number;
+  supervisorId: number | null;
 };
+export type ClassName = { id: number; name: string };
+
+/** What list tables show about the lesson behind an exam or assignment. */
+export type LessonSummary = {
+  subject: SubjectRef;
+  class: ClassName;
+  teacher: PersonSummary;
+};
+
+// ---------------------------------------------------------------------- people
+
+type PersonFields = {
+  id: number;
+  username: string;
+  name: string;
+  surname: string;
+  email: string;
+  createdAt: string;
+};
+
+type PersonDetails = {
+  phone: string | null;
+  address: string;
+  img: string;
+  bloodType: string;
+  sex: Sex;
+  birthday: string;
+};
+
+export type Teacher = PersonFields &
+  PersonDetails & {
+    subjectIds: number[];
+    subjects: SubjectRef[];
+    /** Classes this teacher supervises. */
+    classes: ClassRef[];
+  };
+
+export type TeacherDetail = Teacher & {
+  subjectCount: number;
+  lessonCount: number;
+  classCount: number;
+};
+
+export type Student = PersonFields &
+  PersonDetails & {
+    parentId: number;
+    classId: number;
+    /** Derived from the class. */
+    gradeId: number;
+    class: ClassRef;
+  };
+
+export type StudentDetail = Student & { class: ClassRef & { lessonCount: number } };
+
+export type Parent = PersonFields & {
+  phone: string;
+  address: string;
+  students: PersonSummary[];
+};
+
+/** A classmate's public card (what one student may see about another). */
+export type Classmate = { id: number; name?: string; surname?: string; img?: string; email?: string };
+
+// ------------------------------------------------------------------- academics
+
+export type Grade = { id: number; level: number };
 
 export type Subject = {
   id: number;
   name: string;
+  teacherIds: number[];
+  teachers: PersonSummary[];
+};
+
+export type Class = ClassRef & {
+  grade: Grade;
+  supervisor: PersonSummary | null;
 };
 
 export type Lesson = {
@@ -97,7 +114,10 @@ export type Lesson = {
   endTime: string;
   subjectId: number;
   classId: number;
-  teacherId: string;
+  teacherId: number;
+  subject: SubjectRef;
+  class: ClassName;
+  teacher: PersonSummary;
 };
 
 export type Exam = {
@@ -106,6 +126,7 @@ export type Exam = {
   startTime: string;
   endTime: string;
   lessonId: number;
+  lesson: LessonSummary;
 };
 
 export type Assignment = {
@@ -114,6 +135,7 @@ export type Assignment = {
   startDate: string;
   dueDate: string;
   lessonId: number;
+  lesson: LessonSummary;
 };
 
 export type Result = {
@@ -121,16 +143,28 @@ export type Result = {
   score: number;
   examId: number | null;
   assignmentId: number | null;
-  studentId: string;
+  studentId: number;
+  // Flat, read-only columns for the results table.
+  title: string;
+  startTime: string;
+  studentName: string;
+  studentSurname: string;
+  teacherName: string;
+  teacherSurname: string;
+  className: string;
 };
 
 export type Attendance = {
   id: number;
   date: string;
   present: boolean;
-  studentId: string;
+  studentId: number;
   lessonId: number;
+  student: PersonSummary;
+  lessonName: string;
 };
+
+// --------------------------------------------------------------- communication
 
 export type Event = {
   id: number;
@@ -139,6 +173,7 @@ export type Event = {
   startTime: string;
   endTime: string;
   classId: number | null;
+  class: ClassName | null;
 };
 
 export type Announcement = {
@@ -147,147 +182,118 @@ export type Announcement = {
   description: string;
   date: string;
   classId: number | null;
+  class: ClassName | null;
 };
 
-// ------------------------------------------- list / detail representations
-// List endpoints embed the related summaries the tables need, so the UI never
-// has to make N+1 calls.
+// ---------------------------------------------------------------------- inputs
 
-type LessonSummary = {
-  subject: { name: string };
-  class: { name: string };
-  teacher: { name: string; surname: string };
+type PersonInput = {
+  username: string;
+  /** Required on create; leave out on update to keep the current password. */
+  password?: string;
+  name: string;
+  surname: string;
+  email?: string;
 };
 
-export type StudentListItem = Student & { class: Class };
-export type StudentDetail = Student & {
-  class: Class & { lessonCount: number };
+type PersonDetailsInput = {
+  phone?: string | null;
+  address: string;
+  img?: string;
+  bloodType: string;
+  sex: Sex;
+  /** "YYYY-MM-DD" */
+  birthday: string;
 };
-export type TeacherListItem = Teacher & {
-  subjects: Subject[];
-  classes: Class[];
-};
-export type TeacherDetail = Teacher & {
-  subjectCount: number;
-  lessonCount: number;
-  classCount: number;
-};
-export type ParentListItem = Parent & { students: Student[] };
-export type SubjectListItem = Subject & { teachers: Teacher[] };
-export type ClassListItem = Class & {
-  supervisor: Teacher | null;
-  grade: Grade;
-};
-export type LessonListItem = Lesson & LessonSummary;
-export type ExamListItem = Exam & { lesson: LessonSummary };
-export type AssignmentListItem = Assignment & { lesson: LessonSummary };
-export type ResultListItem = {
-  id: number;
-  title: string;
-  studentName: string;
-  studentSurname: string;
-  teacherName: string;
-  teacherSurname: string;
-  score: number;
-  className: string;
-  startTime: string;
-};
-export type AttendanceListItem = Attendance;
-export type EventListItem = Event & { class: Class | null };
-export type AnnouncementListItem = Announcement & { class: Class | null };
 
-// ------------------------------------------------------------------ inputs
-
-type Dateish = string | Date;
-
-export type SubjectInput = { name: string; teachers: string[] };
+export type GradeInput = { level: number };
+export type SubjectInput = { name: string; teacherIds: number[] };
 export type ClassInput = {
   name: string;
   capacity: number;
   gradeId: number;
-  supervisorId?: string;
+  supervisorId: number | null;
 };
-export type TeacherInput = {
-  username: string;
-  password?: string;
+export type TeacherInput = PersonInput & PersonDetailsInput & { subjectIds: number[] };
+export type StudentInput = PersonInput & PersonDetailsInput & { parentId: number; classId: number };
+export type ParentInput = PersonInput & { phone: string; address: string };
+export type LessonInput = {
   name: string;
-  surname: string;
-  email?: string;
-  phone?: string;
-  address: string;
-  img?: string;
-  bloodType: string;
-  birthday: Dateish;
-  sex: Sex;
-  subjects?: string[];
-};
-export type StudentInput = {
-  username: string;
-  password?: string;
-  name: string;
-  surname: string;
-  email?: string;
-  phone?: string;
-  address: string;
-  img?: string;
-  bloodType: string;
-  birthday: Dateish;
-  sex: Sex;
-  gradeId: number;
+  day: Weekday;
+  startTime: string;
+  endTime: string;
+  subjectId: number;
   classId: number;
-  parentId: string;
+  teacherId: number;
 };
-export type ExamInput = {
+export type ExamInput = { title: string; startTime: string; endTime: string; lessonId: number };
+export type AssignmentInput = {
   title: string;
-  startTime: Dateish;
-  endTime: Dateish;
+  startDate: string;
+  dueDate: string;
   lessonId: number;
 };
-export type ParentInput = Omit<Parent, "id" | "createdAt">;
-export type LessonInput = Omit<Lesson, "id">;
-export type AssignmentInput = Omit<Assignment, "id">;
-export type ResultInput = Omit<Result, "id">;
-export type AttendanceInput = Omit<Attendance, "id">;
-export type EventInput = Omit<Event, "id">;
-export type AnnouncementInput = Omit<Announcement, "id">;
+export type ResultInput = {
+  score: number;
+  examId: number | null;
+  assignmentId: number | null;
+  studentId: number;
+};
+export type AttendanceInput = {
+  date: string;
+  present: boolean;
+  studentId: number;
+  lessonId: number;
+};
+export type EventInput = {
+  title: string;
+  description: string;
+  startTime: string;
+  endTime: string;
+  classId: number | null;
+};
+export type AnnouncementInput = {
+  title: string;
+  description: string;
+  date: string;
+  classId: number | null;
+};
 
-// --------------------------------------------------------------- list API
+// -------------------------------------------------------------------- list API
 
-export type ListParams<F = Record<string, string | undefined>> = {
+export type ListParams = {
   /** 1-based page number. */
   page?: number;
-  /** Items per page (defaults to ITEM_PER_PAGE). */
+  /** Items per page (defaults to ITEM_PER_PAGE, the API caps it at 100). */
   pageSize?: number;
   search?: string;
-  /** Field name, prefix with "-" for descending (e.g. "-date"). */
+  /** Field name, "-" prefix for descending (e.g. "-date"). */
   ordering?: string;
-  filters?: F;
+  /** Query filters, camelCase like the API: `{ classId: "3" }`. */
+  filters?: Record<string, string | number | undefined>;
 };
 
-export type ListResult<T> = {
-  items: T[];
-  count: number;
-};
+export type ListResult<T> = { items: T[]; count: number };
 
-// ------------------------------------------------------------------- auth
+// ----------------------------------------------------------------- lookups
+
+export type LookupTeacher = PersonSummary;
+export type LookupSubject = SubjectRef;
+export type LookupClass = ClassRef & { studentCount: number };
+export type LookupLesson = { id: number; name: string };
+
+// -------------------------------------------------------------------- dashboard
+
+export type WeeklyAttendance = { name: string; present: number; absent: number }[];
+
+// ------------------------------------------------------------------------- auth
 
 export type CurrentUser = {
-  id: string;
+  id: number;
   username: string;
+  /** Display name: first name, or the username when it is blank. */
   name: string;
   role: Role;
 };
 
-export type LoginResult =
-  | { ok: true; user: CurrentUser }
-  | { ok: false; error: string };
-
-export type LookupClass = Class & { studentCount: number };
-export type LookupTeacher = Pick<Teacher, "id" | "name" | "surname">;
-export type LookupLesson = Pick<Lesson, "id" | "name">;
-
-export type WeeklyAttendance = {
-  name: string;
-  present: number;
-  absent: number;
-}[];
+export type LoginResult = { ok: true; user: CurrentUser } | { ok: false; error: string };

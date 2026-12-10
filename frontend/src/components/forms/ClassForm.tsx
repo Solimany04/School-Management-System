@@ -3,8 +3,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import InputField from "../InputField";
-import { classSchema, ClassSchema, ClassSchemaFormInput } from "@/lib/formValidationSchemas";
-import { api } from "@/lib/api";
+import { classSchema, ClassSchema, ClassSchemaFormInput, toClassInput } from "@/lib/formValidationSchemas";
+import { api, formatApiError } from "@/lib/api";
 import { Dispatch, SetStateAction, useState } from "react";
 import { toast } from "react-toastify";
 import { useRouter } from "next/navigation";
@@ -35,15 +35,15 @@ const ClassForm = ({
     setError(null);
     try {
       if (type === "create") {
-        await api.classes.create(values);
+        await api.classes.create(toClassInput(values));
       } else {
-        await api.classes.update(data.id, values);
+        await api.classes.update(data.id, toClassInput(values));
       }
       toast(`Class has been ${type === "create" ? "created" : "updated"}!`);
       setOpen(false);
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong!");
+      setError(formatApiError(e));
     }
   });
 

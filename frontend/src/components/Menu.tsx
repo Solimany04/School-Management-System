@@ -1,3 +1,4 @@
+import { requireUser } from "@/lib/auth";
 import { api } from "@/lib/api";
 import LogoutLink from "./LogoutLink";
 import Image from "next/image";
@@ -119,7 +120,7 @@ const menuItems = [
 ];
 
 const Menu = async () => {
-  const { role } = await api.auth.getCurrentUser();
+  const { role } = await requireUser();
   return (
     <div className="mt-4 text-sm">
       {menuItems.map(i =>(

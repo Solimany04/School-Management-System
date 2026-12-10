@@ -1,3 +1,3 @@
 export { api } from "./endpoints";
-export { ApiError, USE_MOCKS } from "./client";
+export { ApiError, formatApiError } from "./client";
 export * from "./types";

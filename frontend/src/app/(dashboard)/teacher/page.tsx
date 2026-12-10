@@ -1,9 +1,10 @@
+import { requireUser } from "@/lib/auth";
 import Announcements from "@/components/Announcements";
 import BigCalendarContainer from "@/components/BigCalendarContainer";
 import { api } from "@/lib/api";
 
 const TeacherPage = async () => {
-  const user = await api.auth.getCurrentUser();
+  const user = await requireUser();
   return (
     <div className="flex-1 p-4 flex gap-4 flex-col xl:flex-row">
       {/* LEFT */}

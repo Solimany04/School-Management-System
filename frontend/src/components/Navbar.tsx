@@ -1,8 +1,9 @@
+import { requireUser } from "@/lib/auth";
 import Image from "next/image"
 import { api } from "@/lib/api"
 
 const Navbar = async () => {
-  const user = await api.auth.getCurrentUser();
+  const user = await requireUser();
   return (
     <div className='flex items-center justify-between p-4'>
         {/* SearchBar */}

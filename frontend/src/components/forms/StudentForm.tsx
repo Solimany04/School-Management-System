@@ -5,8 +5,8 @@ import { useForm } from "react-hook-form";
 import InputField from "../InputField";
 import Image from "next/image";
 import { Dispatch, SetStateAction, useState } from "react";
-import { studentSchema, StudentSchema, StudentSchemaFormInput } from "@/lib/formValidationSchemas";
-import { api } from "@/lib/api";
+import { studentSchema, StudentSchema, StudentSchemaFormInput, toStudentInput } from "@/lib/formValidationSchemas";
+import { api, formatApiError } from "@/lib/api";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
 
@@ -36,15 +36,15 @@ const StudentForm = ({
     setError(null);
     try {
       if (type === "create") {
-        await api.students.create(values);
+        await api.students.create(toStudentInput(values));
       } else {
-        await api.students.update(data.id, values);
+        await api.students.update(data.id, toStudentInput(values));
       }
       toast(`Student has been ${type === "create" ? "created" : "updated"}!`);
       setOpen(false);
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong!");
+      setError(formatApiError(e));
     }
   });
 
