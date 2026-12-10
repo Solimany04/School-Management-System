@@ -5,10 +5,23 @@ from rest_framework import generics
 from apps.accounts.models import Role
 from apps.core.api import RolePermission, ScopedModelViewSet
 
-from .filters import SchoolClassFilter
-from .models import Grade, SchoolClass, Subject
+from .filters import (
+    AssignmentFilter,
+    AttendanceFilter,
+    ExamFilter,
+    LessonFilter,
+    ResultFilter,
+    SchoolClassFilter,
+)
+from .models import Assignment, Attendance, Exam, Grade, Lesson, Result, SchoolClass, Subject
 from .serializers import (
+    AssignmentSerializer,
+    AttendanceSerializer,
+    ExamSerializer,
     GradeSerializer,
+    LessonLookupSerializer,
+    LessonSerializer,
+    ResultSerializer,
     SchoolClassLookupSerializer,
     SchoolClassSerializer,
     SubjectLookupSerializer,
@@ -40,6 +53,60 @@ class SchoolClassViewSet(ScopedModelViewSet):
     filterset_class = SchoolClassFilter
     search_fields = ["name"]
     ordering_fields = ["name", "capacity"]
+
+
+LESSON_SUMMARY = ("lesson__subject", "lesson__school_class", "lesson__teacher__user")
+
+
+class LessonViewSet(ScopedModelViewSet):
+    queryset = Lesson.objects.select_related("subject", "school_class", "teacher__user")
+    serializer_class = LessonSerializer
+    filterset_class = LessonFilter
+    search_fields = ["name", "subject__name", "teacher__user__first_name"]
+    ordering_fields = ["day", "start_time", "name"]
+
+
+class ExamViewSet(ScopedModelViewSet):
+    queryset = Exam.objects.select_related(*LESSON_SUMMARY)
+    serializer_class = ExamSerializer
+    filterset_class = ExamFilter
+    # Teachers write too; their queryset only holds their own lessons' exams, and the
+    # serializer rejects a lessonId that is not theirs.
+    write_roles = STAFF
+    search_fields = ["title", "lesson__subject__name"]
+    ordering_fields = ["start_time", "title"]
+
+
+class AssignmentViewSet(ScopedModelViewSet):
+    queryset = Assignment.objects.select_related(*LESSON_SUMMARY)
+    serializer_class = AssignmentSerializer
+    filterset_class = AssignmentFilter
+    write_roles = STAFF
+    search_fields = ["title", "lesson__subject__name"]
+    ordering_fields = ["due_date", "start_date", "title"]
+
+
+class ResultViewSet(ScopedModelViewSet):
+    queryset = Result.objects.select_related(
+        "student__user",
+        "exam__lesson__teacher__user",
+        "exam__lesson__school_class",
+        "assignment__lesson__teacher__user",
+        "assignment__lesson__school_class",
+    ).order_by("-id")
+    serializer_class = ResultSerializer
+    filterset_class = ResultFilter
+    write_roles = STAFF
+    search_fields = ["exam__title", "assignment__title", "student__user__first_name"]
+    ordering_fields = ["score", "id"]
+
+
+class AttendanceViewSet(ScopedModelViewSet):
+    queryset = Attendance.objects.select_related("student__user", "lesson")
+    serializer_class = AttendanceSerializer
+    filterset_class = AttendanceFilter
+    write_roles = STAFF
+    ordering_fields = ["date"]
 
 
 # --- Lookups: short, unpaginated option lists for form dropdowns.
@@ -76,3 +143,17 @@ class SchoolClassLookupView(LookupView):
         student_count=Count("students", filter=Q(students__user__is_active=True))
     )
     serializer_class = SchoolClassLookupSerializer
+
+
+@extend_schema(tags=["lookups"])
+class LessonLookupView(LookupView):
+    """Lessons a user may attach exams/assignments to: a teacher's own, or all for admin."""
+
+    queryset = Lesson.objects.all()
+    serializer_class = LessonLookupSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.request.user.role == Role.TEACHER:
+            qs = qs.taught_by(self.request.user)
+        return qs
