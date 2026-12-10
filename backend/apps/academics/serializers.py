@@ -18,7 +18,7 @@ class GradeSerializer(CleanModelSerializer):
 class SubjectSerializer(CleanModelSerializer):
     # Write: a list of teacher ids. Read: the same ids plus `teachers` summaries for the table.
     teacherIds = serializers.PrimaryKeyRelatedField(
-        source="teachers", many=True, required=False, queryset=Teacher.objects.all()
+        source="teachers", many=True, required=False, queryset=Teacher.objects.active()
     )
     teachers = PersonSummarySerializer(many=True, read_only=True)
 
@@ -30,7 +30,7 @@ class SubjectSerializer(CleanModelSerializer):
 class SchoolClassSerializer(CleanModelSerializer):
     gradeId = serializers.PrimaryKeyRelatedField(source="grade", queryset=Grade.objects.all())
     supervisorId = serializers.PrimaryKeyRelatedField(
-        source="supervisor", queryset=Teacher.objects.all(), allow_null=True, required=False
+        source="supervisor", queryset=Teacher.objects.active(), allow_null=True, required=False
     )
     grade = GradeSerializer(read_only=True)
     supervisor = PersonSummarySerializer(read_only=True, allow_null=True)

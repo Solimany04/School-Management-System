@@ -76,9 +76,8 @@ def test_student_unknown_parent_leaves_no_user(factory):
 
 def test_duplicate_username_raises_and_creates_nothing(factory):
     services.create_parent(username="dup", phone="+201", address="x", **COMMON)
-    from django.db import IntegrityError
-
-    with pytest.raises(IntegrityError):
+    # Caught by User.full_clean() before any INSERT, so the API can answer 400.
+    with pytest.raises(ValidationError, match="username"):
         services.create_parent(username="dup", phone="+202", address="x", **COMMON)
     assert Parent.objects.count() == 1
 
