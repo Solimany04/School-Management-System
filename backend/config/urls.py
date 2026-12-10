@@ -14,7 +14,9 @@ urlpatterns = [
                 path("auth/", include("apps.accounts.urls")),  # api/auth/...
                 path("", include("apps.academics.urls")),  # api/grades|subjects|classes/
                 path("", include("apps.people.urls")),  # api/teachers|students|parents/
+                path("", include("apps.communication.urls")),  # api/events|announcements/
                 path("lookups/", include("apps.academics.lookup_urls")),  # dropdown options
+                path("dashboard/", include("apps.academics.dashboard_urls")),  # aggregates
                 path("admin/", admin.site.urls),  # Django admin site
                 # OpenAPI schema (machine readable) and Swagger UI (human readable).
                 # Public for now so the docs are viewable without logging in.

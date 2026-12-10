@@ -46,7 +46,7 @@ Architecture decision records for the School Management System. Newest decisions
 
 - Date: 2026-12-08
 - Status: Accepted
-- Context: The tutorial pinned Next.js 14.2.5, React 18 and TypeScript 5. CLAUDE.md asks for the latest Next.js and TypeScript 7 in v0.1. Upgrading the other libraries now, before backend work starts, is cheaper than later.
+- Context: The tutorial pinned Next.js 14.2.5, React 18 and TypeScript 5. the roadmap asks for the latest Next.js and TypeScript 7 in v0.1. Upgrading the other libraries now, before backend work starts, is cheaper than later.
 - Decision: Upgrade everything to the latest stable major in one PR, one commit per library: Next.js 16 + React 19, TypeScript 7, ESLint 9 flat config, Tailwind CSS 4, zod 4 (+ @hookform/resolvers 7), recharts 3, react-toastify 11.
 - Consequences:
   - Next.js 16: `params`, `searchParams` and `cookies()` are async, so pages and the mock session await them. `next lint` is gone; `npm run lint` runs the ESLint CLI.
@@ -104,6 +104,7 @@ Architecture decision records for the School Management System. Newest decisions
   - Profile primary key is the user: `user = OneToOneField(User, primary_key=True)`, so profile id equals user id. A profile's `clean()` rejects a user whose role does not match the profile type.
   - `Student.grade` is dropped; `Student.grade` is a property reading `school_class.grade`, so it can never disagree with the class.
   - `Lesson.start_time`/`end_time` are `TimeField` plus a `day`: a lesson is a weekly timetable slot, not a dated event. Dated things (exams, assignments, events) use `DateTimeField`.
+  - The school week is Sunday to Thursday (owner, 2026-12-10). `Weekday` lists those five days in order; `core.models.week_start()` and `school_weekday()` map calendar dates onto it. Migration `academics.0003` moved existing Friday lessons to Sunday.
   - `Result` has a CheckConstraint `result_exactly_one_source` (exactly one of exam/assignment), a score range 0..100, and conditional unique constraints (student, exam) and (student, assignment). `Attendance` is unique per (student, lesson, date).
   - `created_at`/`updated_at` on every domain model via the abstract `TimeStampedModel`. Integer (BigAutoField) primary keys.
   - Where validation lives: (1) DB constraints for rules about one row or a unique key (checks, uniqueness): they hold even for raw SQL, bulk operations and future code paths. (2) `Model.clean()` (run by `full_clean()`) for rules that need other rows or related objects: lesson overlap per class/teacher, class capacity, attendance/result student belongs to the lesson's class, role matches profile. `save()` does not call `clean()`, so serializers and services must call `full_clean()`. (3) Services (`apps/people/services.py`) for multi-row workflows: user + profile creation in one `transaction.atomic()`, and `select_for_update()` on the class row before the capacity count so concurrent requests cannot both take the last seat.
@@ -117,7 +118,7 @@ Architecture decision records for the School Management System. Newest decisions
 
 - Date: 2026-12-08
 - Status: Accepted
-- Context: v0.2 PR 5 puts the Django API live next to the frontend (ADR-009), on free tiers only (CLAUDE.md budget rule).
+- Context: v0.2 PR 5 puts the Django API live next to the frontend (ADR-009), on free tiers only (roadmap budget rule).
 - Decision:
   - `vercel.json` adds service `backend` (`root: backend/`, `entrypoint: config.wsgi:application`) and the rewrite `/api/(.*)` to it above the frontend catch-all. Per the Services routing docs the service receives the original path (`/api/health/`, not `/health/`), which matches our URLconf, which already lives under `api/`. There is deliberately no `backend/pyproject.toml`: when one exists without a `[project]` dependency list, Vercel installs nothing from `requirements.txt` (first preview failed with `No module named 'django'`). pytest and ruff config live in `pytest.ini` and `ruff.toml` instead.
   - WSGI, not ASGI: Vercel prefers ASGI when `ASGI_APPLICATION` is set, so that setting was removed (we have no async code or Channels). `config/asgi.py` stays for later WebSockets work (v1.2).
@@ -127,7 +128,7 @@ Architecture decision records for the School Management System. Newest decisions
   - Database: Neon pooled `DATABASE_URL` at runtime with `DB_POOLER=True`: `CONN_MAX_AGE=0`, `DISABLE_SERVER_SIDE_CURSORS=True` (Django docs: required under transaction pooling) and psycopg `prepare_threshold=None` (no server-side prepared statements across pooled connections). `sslmode=require` comes from Neon's string (`DB_SSLMODE` forces it otherwise).
   - Migrations are never run on deploy or cold start. They run from a developer machine with `backend/scripts/manage_remote.sh migrate` against Neon's direct `DATABASE_URL_UNPOOLED`; CI takes over in v0.3. `seed_demo` runs the same way.
   - Logging goes to stdout via the root logger.
-- Deployment-change flags (CLAUDE.md): none. Everything fits Vercel Hobby and Neon free: no Redis, no always-on worker, no job over 300 s, no paid service. Watch Neon free compute hours (the database auto-suspends when idle) and record any quota surprise here.
+- Deployment-change flags (roadmap): none. Everything fits Vercel Hobby and Neon free: no Redis, no always-on worker, no job over 300 s, no paid service. Watch Neon free compute hours (the database auto-suspends when idle) and record any quota surprise here.
 - Consequences:
   - Services is Beta (ADR-009); fallback is two Vercel projects with a frontend rewrite to the backend.
   - Open question to verify on the first deploy: static files. Vercel says it serves collected files from its CDN at `STATIC_URL`; whether `/api/static/*` reaches the CDN or the `/api/(.*)` rewrite sends it to the function is untested. Either way WhiteNoise serves them if `staticfiles/` is in the function bundle. If admin/Swagger CSS 404s, adjust (e.g. `WHITENOISE_USE_FINDERS`) and record it here.
@@ -138,7 +139,7 @@ Architecture decision records for the School Management System. Newest decisions
 ## ADR-013: Multi-tenancy is planned (multi-school SaaS)
 
 - Date: 2026-12-08
-- Status: Planned (owner's intent recorded; design decided later, scheduled for v2.1 in CLAUDE.md)
+- Status: Planned (owner's intent recorded; design decided later, scheduled for v2.1 in the roadmap)
 - Context: The owner plans to make the system multi-tenant, so that several schools share one deployment with isolated data. Today every table holds one implicit school.
 - Options to weigh when it is designed:
   - **Shared schema with a `school` foreign key** on every tenant-owned model, plus a tenant-scoped manager or queryset and middleware that resolves the tenant from the subdomain or the user. This is the simplest option, works with Neon's pooled connections, and fits the existing role-scoped querysets. The risk is a missed filter leaking data, mitigated by a base `TenantModel`, scoped managers, tests per tenant, and optionally Postgres row-level security.
@@ -156,14 +157,14 @@ Architecture decision records for the School Management System. Newest decisions
 
 - Date: 2026-12-10
 - Status: Accepted (owner chose "GitHub Actions deploys" over keeping Vercel's Git integration, 2026-12-09)
-- Context: Through v0.2 Vercel's Git integration deployed every push without running tests, and migrations were a manual step that was easy to forget. CLAUDE.md v0.3 asks for lint, type check and tests in CI, deploys on push to `main`, a preview per PR with its own Neon branch, and migrations as a controlled deploy step.
+- Context: Through v0.2 Vercel's Git integration deployed every push without running tests, and migrations were a manual step that was easy to forget. The roadmap's v0.3 asks for lint, type check and tests in CI, deploys on push to `main`, a preview per PR with its own Neon branch, and migrations as a controlled deploy step.
 - Decision:
   - **CI** (`ci.yml`, every PR and push to `main`): the frontend job runs `npm ci`, ESLint, TS 7 `tsc --noEmit` and `next build`. The backend job runs ruff (lint + format check), `makemigrations --check`, `check --deploy --fail-level WARNING` with `DEBUG=False`, and pytest against a Postgres 17 service container (our integrity rules are Postgres constraints, so not SQLite). `security.W021` (HSTS preload) is silenced in settings because preload needs a domain we own.
   - **Production** (`deploy-production.yml`): triggered by `workflow_run` when CI succeeds on a push to `main`, and it checks out `workflow_run.head_sha` (the exact commit CI tested). Order: `migrate` against Neon's direct URL, then `vercel deploy --prod`, then a `/api/health/` smoke test. Migrations follow expand/contract: additive first, destructive changes only in a later release, so the old code tolerates the new schema during the gap. `concurrency` queues deploys and never cancels one mid-migration. `NEON_DIRECT_URL` is a secret of the GitHub environment `production`, readable only by jobs that declare it.
   - **Previews** (`preview.yml`): for each same-repo PR, `neondatabase/create-branch-action` creates or reuses the branch `preview/pr-<n>` from production (copy-on-write, expires after 14 days as a safety net). It migrates the branch, then runs `vercel deploy --env DATABASE_URL=<branch pooled URL> --env DB_POOLER=True` and upserts a PR comment with the link. When the PR closes, the branch is deleted. Fork PRs are skipped because they get no secrets.
   - `vercel.json` has `git.deploymentEnabled: false`, so Vercel never deploys by itself.
   - Remote build (`vercel deploy`, not `vercel build` + `--prebuilt`): prebuilt output for Services (Beta) with a Python service is undocumented, and the remote build is the one already proven in v0.2.
-- Deployment-change flags (CLAUDE.md): none. GitHub Actions is free for this public repo, and Neon free allows 10 branches per project, with idle computes suspended.
+- Deployment-change flags (roadmap): none. GitHub Actions is free for this public repo, and Neon free allows 10 branches per project, with idle computes suspended.
 - Consequences:
   - Production changes only when CI is green. A missing secret fails the run before anything ships (seen on the first run: an empty `NEON_DIRECT_URL` stopped migrate and production stayed on the last good deploy).
   - Every deploy builds twice: once in CI (`next build`) and once on Vercel. That's acceptable for the minutes involved.

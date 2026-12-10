@@ -1,6 +1,9 @@
-from django.db.models import Count, Prefetch
-from drf_spectacular.utils import extend_schema
+from django.db.models import Count, Prefetch, Q
+from django.utils.timezone import localdate
+from drf_spectacular.utils import extend_schema, inline_serializer
+from rest_framework import serializers
 from rest_framework.decorators import action
+from rest_framework.response import Response
 
 from apps.academics.views import STAFF, LookupView
 from apps.accounts.models import Role
@@ -75,6 +78,23 @@ class StudentViewSet(PersonViewSet):
                 .select_related("user")
             )
         return super().get_queryset()
+
+    @extend_schema(
+        responses=inline_serializer(
+            "AttendanceRate", {"rate": serializers.FloatField(allow_null=True)}
+        )
+    )
+    @action(detail=True, url_path="attendance-rate", filter_backends=[])
+    def attendance_rate(self, request, pk=None):
+        """GET /api/students/<id>/attendance-rate/: % of this year's records marked present,
+        or null with no records. 404 if the student is outside the caller's scope."""
+        student = self.get_object()
+        start = localdate().replace(month=1, day=1)
+        stats = student.attendances.filter(date__gte=start).aggregate(
+            total=Count("pk"), present=Count("pk", filter=Q(present=True))
+        )
+        rate = stats["present"] / stats["total"] * 100 if stats["total"] else None
+        return Response({"rate": rate})
 
     @action(detail=False, read_roles=(Role.STUDENT,), filter_backends=[])
     def classmates(self, request):
