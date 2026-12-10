@@ -12,25 +12,33 @@ import {
 } from "@/lib/formValidationSchemas";
 import { api } from "@/lib/api";
 import FormShell, { FormProps, useApiSubmit } from "./FormShell";
-
-type Person = { id: number; name: string; surname: string };
+import { lessonOptions, studentOptions, useClassStudents } from "./options";
+import type { LookupLesson } from "@/lib/api/types";
 
 const AttendanceForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors },
   } = useForm<AttendanceSchemaFormInput, unknown, AttendanceSchema>({
     resolver: zodResolver(attendanceSchema),
-    defaultValues: { present: data?.present ?? true },
+    defaultValues: {
+      present: data?.present ?? true,
+      lessonId: data?.lessonId ?? "",
+      studentId: data?.studentId ?? "",
+    },
   });
   const { error, submit } = useApiSubmit<AttendanceSchema>("Attendance", type, setOpen, (v) =>
     type === "create"
       ? api.attendance.create(toAttendanceInput(v))
       : api.attendance.update(data.id, toAttendanceInput(v)),
   );
-  const lessons: { id: number; name: string }[] = relatedData?.lessons ?? [];
-  const students: Person[] = relatedData?.students ?? [];
+  const lessons: LookupLesson[] = relatedData?.lessons ?? [];
+  // Only the chosen lesson's class can attend it, so list just those students.
+  const lessonId = Number(watch("lessonId"));
+  const classId = lessons.find((l) => l.id === lessonId)?.classId;
+  const { students, loading } = useClassStudents(classId);
 
   return (
     <FormShell title="attendance record" type={type} error={error} onSubmit={handleSubmit(submit)}>
@@ -39,18 +47,16 @@ const AttendanceForm = ({ type, data, setOpen, relatedData }: FormProps) => {
         label="Lesson"
         name="lessonId"
         register={register}
-        defaultValue={data?.lessonId}
         emptyLabel="Choose a lesson"
-        options={lessons.map((l) => ({ value: l.id, label: l.name }))}
+        options={lessonOptions(lessons)}
         error={errors.lessonId}
       />
       <SelectField
         label="Student"
         name="studentId"
         register={register}
-        defaultValue={data?.studentId}
-        emptyLabel="Choose a student"
-        options={students.map((s) => ({ value: s.id, label: `${s.name} ${s.surname}` }))}
+        emptyLabel={!classId ? "Choose a lesson first" : loading ? "Loading..." : "Choose a student"}
+        options={studentOptions(students)}
         error={errors.studentId}
       />
       <label className="flex items-center gap-2 text-sm w-full md:w-1/4">

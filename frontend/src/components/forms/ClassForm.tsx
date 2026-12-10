@@ -4,22 +4,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import InputField from "../InputField";
 import { classSchema, ClassSchema, ClassSchemaFormInput, toClassInput } from "@/lib/formValidationSchemas";
-import { api, formatApiError } from "@/lib/api";
-import { Dispatch, SetStateAction, useState } from "react";
-import { toast } from "react-toastify";
-import { useRouter } from "next/navigation";
+import { api } from "@/lib/api";
+import FormShell, { FormProps, useApiSubmit } from "./FormShell";
 
-const ClassForm = ({
-  type,
-  data,
-  setOpen,
-  relatedData,
-}: {
-  type: "create" | "update";
-  data?: any;
-  setOpen: Dispatch<SetStateAction<boolean>>;
-  relatedData?: any;
-}) => {
+const ClassForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const {
     register,
     handleSubmit,
@@ -28,32 +16,16 @@ const ClassForm = ({
     resolver: zodResolver(classSchema),
   });
 
-  const [error, setError] = useState<string | null>(null);
-  const router = useRouter();
-
-  const onSubmit = handleSubmit(async (values) => {
-    setError(null);
-    try {
-      if (type === "create") {
-        await api.classes.create(toClassInput(values));
-      } else {
-        await api.classes.update(data.id, toClassInput(values));
-      }
-      toast(`Class has been ${type === "create" ? "created" : "updated"}!`);
-      setOpen(false);
-      router.refresh();
-    } catch (e) {
-      setError(formatApiError(e));
-    }
-  });
+  const { error, submit } = useApiSubmit<ClassSchema>("Class", type, setOpen, (v) =>
+    type === "create"
+      ? api.classes.create(toClassInput(v))
+      : api.classes.update(data.id, toClassInput(v)),
+  );
 
   const { teachers, grades } = relatedData;
 
   return (
-    <form className="flex flex-col gap-8" onSubmit={onSubmit}>
-      <h1 className="text-xl font-semibold">
-        {type === "create" ? "Create a new class" : "Update the class"}
-      </h1>
+    <FormShell title="class" type={type} error={error} onSubmit={handleSubmit(submit)} wrap={false}>
 
       <div className="flex justify-between flex-wrap gap-4">
         <InputField
@@ -121,11 +93,7 @@ const ClassForm = ({
           )}
         </div>
       </div>
-      {error && <span className="text-red-500">{error}</span>}
-      <button className="bg-blue-400 text-white p-2 rounded-md">
-        {type === "create" ? "Create" : "Update"}
-      </button>
-    </form>
+    </FormShell>
   );
 };
 

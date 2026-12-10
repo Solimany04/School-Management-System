@@ -4,23 +4,11 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import InputField from "../InputField";
 import Image from "next/image";
-import { Dispatch, SetStateAction, useState } from "react";
 import { studentSchema, StudentSchema, StudentSchemaFormInput, toStudentInput } from "@/lib/formValidationSchemas";
-import { api, formatApiError } from "@/lib/api";
-import { useRouter } from "next/navigation";
-import { toast } from "react-toastify";
+import { api } from "@/lib/api";
+import FormShell, { FormProps, useApiSubmit } from "./FormShell";
 
-const StudentForm = ({
-  type,
-  data,
-  setOpen,
-  relatedData,
-}: {
-  type: "create" | "update";
-  data?: any;
-  setOpen: Dispatch<SetStateAction<boolean>>;
-  relatedData?: any;
-}) => {
+const StudentForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const {
     register,
     handleSubmit,
@@ -29,32 +17,16 @@ const StudentForm = ({
     resolver: zodResolver(studentSchema),
   });
 
-  const [error, setError] = useState<string | null>(null);
-  const router = useRouter();
-
-  const onSubmit = handleSubmit(async (values) => {
-    setError(null);
-    try {
-      if (type === "create") {
-        await api.students.create(toStudentInput(values));
-      } else {
-        await api.students.update(data.id, toStudentInput(values));
-      }
-      toast(`Student has been ${type === "create" ? "created" : "updated"}!`);
-      setOpen(false);
-      router.refresh();
-    } catch (e) {
-      setError(formatApiError(e));
-    }
-  });
+  const { error, submit } = useApiSubmit<StudentSchema>("Student", type, setOpen, (v) =>
+    type === "create"
+      ? api.students.create(toStudentInput(v))
+      : api.students.update(data.id, toStudentInput(v)),
+  );
 
   const { grades, classes } = relatedData;
 
   return (
-    <form className="flex flex-col gap-8" onSubmit={onSubmit}>
-      <h1 className="text-xl font-semibold">
-        {type === "create" ? "Create a new student" : "Update the student"}
-      </h1>
+    <FormShell title="student" type={type} error={error} onSubmit={handleSubmit(submit)} wrap={false}>
       <span className="text-xs text-gray-400 font-medium">
         Authentication Information
       </span>
@@ -220,11 +192,7 @@ const StudentForm = ({
           )}
         </div>
       </div>
-      {error && <span className="text-red-500">{error}</span>}
-      <button type="submit" className="bg-blue-400 text-white p-2 rounded-md">
-        {type === "create" ? "Create" : "Update"}
-      </button>
-    </form>
+    </FormShell>
   );
 };
 

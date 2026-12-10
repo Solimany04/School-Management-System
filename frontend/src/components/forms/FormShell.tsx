@@ -47,8 +47,11 @@ const FormShell = ({
   error,
   onSubmit,
   children,
+  wrap = true,
 }: {
   title: string;
+  /** false: children lay out their own sections (the account forms do). */
+  wrap?: boolean;
   type: FormProps["type"];
   error: string | null;
   onSubmit: React.FormEventHandler<HTMLFormElement>;
@@ -58,7 +61,7 @@ const FormShell = ({
     <h1 className="text-xl font-semibold">
       {type === "create" ? `Create a new ${title}` : `Update the ${title}`}
     </h1>
-    <div className="flex justify-between flex-wrap gap-4">{children}</div>
+    {wrap ? <div className="flex justify-between flex-wrap gap-4">{children}</div> : children}
     {error && <span className="text-red-500">{error}</span>}
     <button className="bg-blue-400 text-white p-2 rounded-md">
       {type === "create" ? "Create" : "Update"}

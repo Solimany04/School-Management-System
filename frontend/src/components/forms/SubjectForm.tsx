@@ -4,22 +4,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import InputField from "../InputField";
 import { subjectSchema, SubjectSchema, SubjectSchemaFormInput, toSubjectInput } from "@/lib/formValidationSchemas";
-import { api, formatApiError } from "@/lib/api";
-import { Dispatch, SetStateAction, useState } from "react";
-import { toast } from "react-toastify";
-import { useRouter } from "next/navigation";
+import { api } from "@/lib/api";
+import FormShell, { FormProps, useApiSubmit } from "./FormShell";
 
-const SubjectForm = ({
-  type,
-  data,
-  setOpen,
-  relatedData,
-}: {
-  type: "create" | "update";
-  data?: any;
-  setOpen: Dispatch<SetStateAction<boolean>>;
-  relatedData?: any;
-}) => {
+const SubjectForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const {
     register,
     handleSubmit,
@@ -28,32 +16,16 @@ const SubjectForm = ({
     resolver: zodResolver(subjectSchema),
   });
 
-  const [error, setError] = useState<string | null>(null);
-  const router = useRouter();
-
-  const onSubmit = handleSubmit(async (values) => {
-    setError(null);
-    try {
-      if (type === "create") {
-        await api.subjects.create(toSubjectInput(values));
-      } else {
-        await api.subjects.update(data.id, toSubjectInput(values));
-      }
-      toast(`Subject has been ${type === "create" ? "created" : "updated"}!`);
-      setOpen(false);
-      router.refresh();
-    } catch (e) {
-      setError(formatApiError(e));
-    }
-  });
+  const { error, submit } = useApiSubmit<SubjectSchema>("Subject", type, setOpen, (v) =>
+    type === "create"
+      ? api.subjects.create(toSubjectInput(v))
+      : api.subjects.update(data.id, toSubjectInput(v)),
+  );
 
   const { teachers } = relatedData;
 
   return (
-    <form className="flex flex-col gap-8" onSubmit={onSubmit}>
-      <h1 className="text-xl font-semibold">
-        {type === "create" ? "Create a new subject" : "Update the subject"}
-      </h1>
+    <FormShell title="subject" type={type} error={error} onSubmit={handleSubmit(submit)} wrap={false}>
 
       <div className="flex justify-between flex-wrap gap-4">
         <InputField
@@ -96,11 +68,7 @@ const SubjectForm = ({
           )}
         </div>
       </div>
-      {error && <span className="text-red-500">{error}</span>}
-      <button className="bg-blue-400 text-white p-2 rounded-md">
-        {type === "create" ? "Create" : "Update"}
-      </button>
-    </form>
+    </FormShell>
   );
 };
 

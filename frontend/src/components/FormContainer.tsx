@@ -58,28 +58,19 @@ const FormContainer = async ({ table, type, data, id }: FormContainerProps) => {
         relatedData = { lessons: await api.lookups.lessons() };
         break;
       case "result": {
-        // Lists are scoped by the API: a teacher only gets their own exams,
-        // assignments and students.
-        const [exams, assignments, students] = await Promise.all([
+        // Lists are scoped by the API: a teacher only gets their own exams and
+        // assignments. The form loads the matching class's students itself.
+        const [exams, assignments] = await Promise.all([
           api.exams.list({ pageSize: 100 }),
           api.assignments.list({ pageSize: 100 }),
-          api.students.list({ pageSize: 100 }),
         ]);
-        relatedData = {
-          exams: exams.items,
-          assignments: assignments.items,
-          students: students.items,
-        };
+        relatedData = { exams: exams.items, assignments: assignments.items };
         break;
       }
-      case "attendance": {
-        const [lessons, students] = await Promise.all([
-          api.lookups.lessons(),
-          api.students.list({ pageSize: 100 }),
-        ]);
-        relatedData = { lessons, students: students.items };
+      case "attendance":
+        // Students are loaded by the form once a lesson (and so a class) is picked.
+        relatedData = { lessons: await api.lookups.lessons() };
         break;
-      }
       case "event":
       case "announcement":
         relatedData = { classes: await api.lookups.classes() };

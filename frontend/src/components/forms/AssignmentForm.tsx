@@ -13,6 +13,8 @@ import {
 import { api } from "@/lib/api";
 import { toDateTimeLocal } from "@/lib/utils";
 import FormShell, { FormProps, useApiSubmit } from "./FormShell";
+import { lessonOptions } from "./options";
+import type { LookupLesson } from "@/lib/api/types";
 
 const AssignmentForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const {
@@ -27,7 +29,7 @@ const AssignmentForm = ({ type, data, setOpen, relatedData }: FormProps) => {
       ? api.assignments.create(toAssignmentInput(v))
       : api.assignments.update(data.id, toAssignmentInput(v)),
   );
-  const lessons: { id: number; name: string }[] = relatedData?.lessons ?? [];
+  const lessons: LookupLesson[] = relatedData?.lessons ?? [];
 
   return (
     <FormShell title="assignment" type={type} error={error} onSubmit={handleSubmit(submit)}>
@@ -40,7 +42,7 @@ const AssignmentForm = ({ type, data, setOpen, relatedData }: FormProps) => {
         register={register}
         defaultValue={data?.lessonId}
         emptyLabel="Choose a lesson"
-        options={lessons.map((l) => ({ value: l.id, label: l.name }))}
+        options={lessonOptions(lessons)}
         error={errors.lessonId}
       />
     </FormShell>

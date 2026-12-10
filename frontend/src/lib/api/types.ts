@@ -280,7 +280,14 @@ export type ListResult<T> = { items: T[]; count: number };
 export type LookupTeacher = PersonSummary;
 export type LookupSubject = SubjectRef;
 export type LookupClass = ClassRef & { studentCount: number };
-export type LookupLesson = { id: number; name: string };
+export type LookupLesson = {
+  id: number;
+  name: string;
+  classId: number;
+  day: Weekday;
+  /** "HH:MM" */
+  startTime: string;
+};
 
 // -------------------------------------------------------------------- dashboard
 
