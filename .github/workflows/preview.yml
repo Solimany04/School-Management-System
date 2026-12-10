@@ -90,13 +90,15 @@ jobs:
         env:
           URL: ${{ steps.deploy.outputs.url }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          # Console link only: the connection string holds the DB password, and PR comments are public.
+          NEON_BRANCH_URL: https://console.neon.tech/app/projects/${{ vars.NEON_PROJECT_ID }}/branches/${{ steps.neon.outputs.branch_id }}
         with:
           script: |
             const marker = '<!-- preview-deploy -->';
             const body = [
               marker,
               `**Preview** for ${process.env.SHA.slice(0, 7)}: ${process.env.URL}`,
-              `Database: Neon branch \`${process.env.NEON_BRANCH}\` (copy of production, deleted when this PR closes).`,
+              `Database: Neon branch [\`${process.env.NEON_BRANCH}\`](${process.env.NEON_BRANCH_URL}) (copy of production, deleted when this PR closes). Connection string: open the branch > Connect.`,
               'Check: `/api/health/`, `/api/docs/`. Preview URLs need your Vercel login.',
             ].join('\n\n');
             const { owner, repo } = context.repo;
