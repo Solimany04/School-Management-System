@@ -185,11 +185,12 @@ Architecture decision records for the School Management System. Newest decisions
   - **Explicit camelCase.** Serializers declare fields with `source=` (for example `classId = PrimaryKeyRelatedField(source="school_class")`) instead of a global camelCase renderer. The contract is visible in code and in the OpenAPI schema.
   - **People are deactivated, not deleted.** `DELETE /api/teachers|students|parents/<id>/` sets `is_active=False` in a transaction. Inactive people drop out of lists and stop counting toward class capacity, while results and attendance history stay intact. User and profile are created and updated together in `services.py` (`transaction.atomic`; a class move locks the target class).
   - **Read helpers for the UI.** `/api/lookups/*` gives small unpaginated option lists for form selects (scoped like everything else). `/api/dashboard/*` gives aggregates (role counts, gender counts, weekly attendance Sun–Thu). `/api/students/classmates/` gives a student a minimal card for each classmate (name, surname and photo; the allowed fields are in `apps/people/visibility.py`, per-school settings later under ADR-013).
+  - **Bulk attendance.** `POST /api/attendance/bulk/` marks a whole class for one lesson and date in one transaction, as an upsert per student (re-submitting corrects marks). Every student must be an active member of the lesson's class; one bad row rejects the batch. The dashboard's create-attendance form is a class roster built on it.
   - **Lists**: page-number pagination (`page`, `page_size`, max 100), `search`, `ordering`, and django-filter filters named like the UI's query params (`classId`, `teacherId`, `studentId`, …).
   - **Frontend**: one typed client (`frontend/src/lib/api`). In the browser it calls same-origin `/api` with the CSRF token. In server components it forwards the visitor's cookies, so a server-rendered page sees exactly what that user may see. `src/proxy.ts` sends visitors without a session to `/sign-in` (UX only; the API is the guard). The mocks were removed (owner's choice) and local dev runs against Django.
 - Deployment-change flags (roadmap): none.
 - Consequences:
-  - 325 backend tests, including a read/write matrix per role for every endpoint.
+  - 332 backend tests, including a read/write matrix per role for every endpoint.
   - A forgotten `for_user` override fails closed (empty lists), not open.
   - Explicit serializer fields mean more code per entity, but renaming a model field can't silently change the API.
   - Deactivated usernames stay taken. Reactivation is a later admin feature.
