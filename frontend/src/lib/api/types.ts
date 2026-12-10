@@ -245,6 +245,11 @@ export type AttendanceInput = {
   studentId: number;
   lessonId: number;
 };
+export type BulkAttendanceInput = {
+  lessonId: number;
+  date: string;
+  records: { studentId: number; present: boolean }[];
+};
 export type EventInput = {
   title: string;
   description: string;

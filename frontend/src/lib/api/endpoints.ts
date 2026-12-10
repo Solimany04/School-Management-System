@@ -70,6 +70,10 @@ export const api = {
   assignments: resource<T.Assignment, T.Assignment, T.AssignmentInput>("/assignments"),
   results: resource<T.Result, T.Result, T.ResultInput>("/results"),
   attendance: resource<T.Attendance, T.Attendance, T.AttendanceInput>("/attendance"),
+  /** Mark a whole class for one lesson and date; re-submitting updates earlier marks. */
+  async markAttendance(input: T.BulkAttendanceInput): Promise<T.Attendance[]> {
+    return apiFetch<T.Attendance[]>("/attendance/bulk/", { method: "POST", body: input });
+  },
   events: resource<T.Event, T.Event, T.EventInput>("/events"),
   announcements: resource<T.Announcement, T.Announcement, T.AnnouncementInput>("/announcements"),
 

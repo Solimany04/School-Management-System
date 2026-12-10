@@ -58,6 +58,9 @@ const ResultForm = dynamic(() => import("./forms/ResultForm"), {
 const AttendanceForm = dynamic(() => import("./forms/AttendanceForm"), {
   loading: () => <h1>Loading...</h1>,
 });
+const AttendanceRosterForm = dynamic(() => import("./forms/AttendanceRosterForm"), {
+  loading: () => <h1>Loading...</h1>,
+});
 const EventForm = dynamic(() => import("./forms/EventForm"), {
   loading: () => <h1>Loading...</h1>,
 });
@@ -125,9 +128,13 @@ const forms: {
   result: (setOpen, type, data, relatedData) => (
     <ResultForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
   ),
-  attendance: (setOpen, type, data, relatedData) => (
-    <AttendanceForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
-  ),
+  // Create = a sheet for the whole class; update = fix one student's mark.
+  attendance: (setOpen, type, data, relatedData) =>
+    type === "create" ? (
+      <AttendanceRosterForm type={type} setOpen={setOpen} relatedData={relatedData} />
+    ) : (
+      <AttendanceForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
+    ),
   event: (setOpen, type, data, relatedData) => (
     <EventForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
   ),

@@ -48,7 +48,12 @@ const FormShell = ({
   onSubmit,
   children,
   wrap = true,
+  heading,
+  submitLabel,
 }: {
+  /** Overrides "Create a new …" / "Update the …". */
+  heading?: string;
+  submitLabel?: string;
   title: string;
   /** false: children lay out their own sections (the account forms do). */
   wrap?: boolean;
@@ -59,12 +64,12 @@ const FormShell = ({
 }) => (
   <form className="flex flex-col gap-8" onSubmit={onSubmit}>
     <h1 className="text-xl font-semibold">
-      {type === "create" ? `Create a new ${title}` : `Update the ${title}`}
+      {heading ?? (type === "create" ? `Create a new ${title}` : `Update the ${title}`)}
     </h1>
     {wrap ? <div className="flex justify-between flex-wrap gap-4">{children}</div> : children}
     {error && <span className="text-red-500">{error}</span>}
     <button className="bg-blue-400 text-white p-2 rounded-md">
-      {type === "create" ? "Create" : "Update"}
+      {submitLabel ?? (type === "create" ? "Create" : "Update")}
     </button>
   </form>
 );
