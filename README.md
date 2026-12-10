@@ -37,6 +37,18 @@ Django apps under `backend/apps/` (an ERD comes in v1.0; design notes in ADR-011
 - `academics`: `Grade`, `SchoolClass`, `Subject`, `Lesson` (weekly slot), `Exam`, `Assignment`, `Result` (exactly one of exam/assignment), `Attendance` (unique per student, lesson, date).
 - `communication`: `Event`, `Announcement` (no class means school-wide).
 
+The school week runs Sunday to Thursday.
+
+## API
+
+REST under `/api/`, documented at `/api/docs/` (Swagger) and `/api/schema/` (OpenAPI). Design notes: ADR-015.
+
+- CRUD: `grades`, `subjects`, `classes`, `teachers`, `students`, `parents`, `lessons`, `exams`, `assignments`, `results`, `attendance`, `events`, `announcements`. Lists support `page`, `page_size` (max 100), `search`, `ordering` and filters such as `classId` or `teacherId`.
+- Helpers: `lookups/*` (form select options), `dashboard/*` (counts, gender counts, weekly attendance), `students/classmates/`, `students/<id>/attendance-rate/`.
+- Auth: `auth/csrf|login|logout|me` (session) and `auth/token/*` (JWT).
+
+Every request is scoped on the server: each model's `QuerySet.for_user(user)` returns only the rows that user may see, so a row out of scope is a 404. Writes are checked per role (admins write everything; teachers write exams, assignments, results and attendance for their own lessons only). Model validation runs before every save, so rule violations come back as a 400 keyed by field name. Deleting a person deactivates their account and keeps their history.
+
 ## CI/CD
 
 All in GitHub Actions (`.github/workflows/`); Vercel's own Git deploys are off.
