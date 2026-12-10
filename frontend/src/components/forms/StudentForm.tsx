@@ -17,7 +17,7 @@ const StudentForm = ({ type, data, setOpen, relatedData }: FormProps) => {
     resolver: zodResolver(studentSchema),
   });
 
-  const { error, submit } = useApiSubmit<StudentSchema>("Student", type, setOpen, (v) =>
+  const { error, submit, pending } = useApiSubmit<StudentSchema>("Student", type, setOpen, (v) =>
     type === "create"
       ? api.students.create(toStudentInput(v))
       : api.students.update(data.id, toStudentInput(v)),
@@ -26,7 +26,7 @@ const StudentForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const { grades, classes } = relatedData;
 
   return (
-    <FormShell title="student" type={type} error={error} onSubmit={handleSubmit(submit)} wrap={false}>
+    <FormShell title="student" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)} wrap={false}>
       <span className="text-xs text-gray-400 font-medium">
         Authentication Information
       </span>

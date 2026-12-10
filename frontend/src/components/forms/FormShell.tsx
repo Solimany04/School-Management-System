@@ -2,7 +2,7 @@
 
 import { formatApiError } from "@/lib/api";
 import { useRouter } from "next/navigation";
-import { Dispatch, ReactNode, SetStateAction, useState } from "react";
+import { Dispatch, ReactNode, SetStateAction, useRef, useState } from "react";
 import { toast } from "react-toastify";
 
 export type FormProps = {
@@ -25,8 +25,15 @@ export const useApiSubmit = <T,>(
   save: (values: T) => Promise<unknown>,
 ) => {
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  // A ref, not just state: a fast double click fires twice before React re-renders
+  // the disabled button, so the second call must see the flag synchronously.
+  const inFlight = useRef(false);
   const router = useRouter();
   const submit = async (values: T) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
     setError(null);
     try {
       await save(values);
@@ -35,9 +42,12 @@ export const useApiSubmit = <T,>(
       router.refresh();
     } catch (e) {
       setError(formatApiError(e));
+    } finally {
+      inFlight.current = false;
+      setPending(false);
     }
   };
-  return { error, submit };
+  return { error, submit, pending };
 };
 
 /** Title, field area, error line and submit button shared by every form. */
@@ -50,7 +60,10 @@ const FormShell = ({
   wrap = true,
   heading,
   submitLabel,
+  pending = false,
 }: {
+  /** Disables the button and shows "Saving..." while the request runs. */
+  pending?: boolean;
   /** Overrides "Create a new …" / "Update the …". */
   heading?: string;
   submitLabel?: string;
@@ -68,8 +81,11 @@ const FormShell = ({
     </h1>
     {wrap ? <div className="flex justify-between flex-wrap gap-4">{children}</div> : children}
     {error && <span className="text-red-500">{error}</span>}
-    <button className="bg-blue-400 text-white p-2 rounded-md">
-      {submitLabel ?? (type === "create" ? "Create" : "Update")}
+    <button
+      disabled={pending}
+      className="bg-blue-400 text-white p-2 rounded-md disabled:opacity-60 disabled:cursor-wait"
+    >
+      {pending ? "Saving..." : (submitLabel ?? (type === "create" ? "Create" : "Update"))}
     </button>
   </form>
 );

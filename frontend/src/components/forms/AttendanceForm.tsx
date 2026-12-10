@@ -29,7 +29,7 @@ const AttendanceForm = ({ type, data, setOpen, relatedData }: FormProps) => {
       studentId: data?.studentId ?? "",
     },
   });
-  const { error, submit } = useApiSubmit<AttendanceSchema>("Attendance", type, setOpen, (v) =>
+  const { error, submit, pending } = useApiSubmit<AttendanceSchema>("Attendance", type, setOpen, (v) =>
     type === "create"
       ? api.attendance.create(toAttendanceInput(v))
       : api.attendance.update(data.id, toAttendanceInput(v)),
@@ -41,7 +41,7 @@ const AttendanceForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const { students, loading } = useClassStudents(classId);
 
   return (
-    <FormShell title="attendance record" type={type} error={error} onSubmit={handleSubmit(submit)}>
+    <FormShell title="attendance record" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)}>
       <InputField label="Date" name="date" type="date" defaultValue={data?.date} register={register} error={errors.date} />
       <SelectField
         label="Lesson"

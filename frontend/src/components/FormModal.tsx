@@ -4,7 +4,7 @@ import { api, formatApiError } from "@/lib/api";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { Dispatch, SetStateAction, useState } from "react";
+import { Dispatch, SetStateAction, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { FormContainerProps } from "./FormContainer";
 
@@ -155,9 +155,12 @@ const DeleteForm = ({
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false); // blocks a double click before the re-render
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     setError(null);
     try {
@@ -168,6 +171,7 @@ const DeleteForm = ({
     } catch (err) {
       setError(formatApiError(err));
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   };

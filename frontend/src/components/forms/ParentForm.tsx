@@ -20,14 +20,14 @@ const ParentForm = ({ type, data, setOpen }: FormProps) => {
   } = useForm<ParentSchemaFormInput, unknown, ParentSchema>({
     resolver: zodResolver(parentSchema),
   });
-  const { error, submit } = useApiSubmit<ParentSchema>("Parent", type, setOpen, (v) =>
+  const { error, submit, pending } = useApiSubmit<ParentSchema>("Parent", type, setOpen, (v) =>
     type === "create"
       ? api.parents.create(toParentInput(v))
       : api.parents.update(data.id, toParentInput(v)),
   );
 
   return (
-    <FormShell title="parent" type={type} error={error} onSubmit={handleSubmit(submit)}>
+    <FormShell title="parent" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)}>
       <InputField label="Username" name="username" defaultValue={data?.username} register={register} error={errors.username} />
       <InputField label="Email" name="email" defaultValue={data?.email} register={register} error={errors.email} />
       <InputField

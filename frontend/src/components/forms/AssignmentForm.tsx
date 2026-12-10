@@ -24,7 +24,7 @@ const AssignmentForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   } = useForm<AssignmentSchemaFormInput, unknown, AssignmentSchema>({
     resolver: zodResolver(assignmentSchema),
   });
-  const { error, submit } = useApiSubmit<AssignmentSchema>("Assignment", type, setOpen, (v) =>
+  const { error, submit, pending } = useApiSubmit<AssignmentSchema>("Assignment", type, setOpen, (v) =>
     type === "create"
       ? api.assignments.create(toAssignmentInput(v))
       : api.assignments.update(data.id, toAssignmentInput(v)),
@@ -32,7 +32,7 @@ const AssignmentForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const lessons: LookupLesson[] = relatedData?.lessons ?? [];
 
   return (
-    <FormShell title="assignment" type={type} error={error} onSubmit={handleSubmit(submit)}>
+    <FormShell title="assignment" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)}>
       <InputField label="Title" name="title" defaultValue={data?.title} register={register} error={errors.title} />
       <InputField label="Start date" name="startDate" type="datetime-local" defaultValue={toDateTimeLocal(data?.startDate)} register={register} error={errors.startDate} />
       <InputField label="Due date" name="dueDate" type="datetime-local" defaultValue={toDateTimeLocal(data?.dueDate)} register={register} error={errors.dueDate} />

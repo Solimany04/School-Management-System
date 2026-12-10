@@ -55,7 +55,7 @@ const AttendanceRosterForm = ({ setOpen, relatedData }: FormProps) => {
     setAbsent(next);
   };
 
-  const { error, submit } = useApiSubmit<void>("Attendance", "create", setOpen, () =>
+  const { error, submit, pending } = useApiSubmit<void>("Attendance", "create", setOpen, () =>
     api.markAttendance({
       lessonId: Number(lessonId),
       date,
@@ -75,7 +75,7 @@ const AttendanceRosterForm = ({ setOpen, relatedData }: FormProps) => {
   const wrongDay = lesson && date && dayOf(date) !== lesson.day;
 
   return (
-    <FormShell title="attendance" heading="Take attendance" submitLabel="Save attendance" type="create" error={localError ?? error} onSubmit={onSubmit} wrap={false}>
+    <FormShell title="attendance" heading="Take attendance" submitLabel="Save attendance" type="create" error={localError ?? error} pending={pending} onSubmit={onSubmit} wrap={false}>
       <div className="flex flex-wrap gap-4">
         <div className="flex flex-col gap-2 w-full md:w-1/3">
           <label className="text-xs text-gray-500">Lesson</label>

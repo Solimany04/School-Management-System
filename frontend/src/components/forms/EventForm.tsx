@@ -22,7 +22,7 @@ const EventForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   } = useForm<EventSchemaFormInput, unknown, EventSchema>({
     resolver: zodResolver(eventSchema),
   });
-  const { error, submit } = useApiSubmit<EventSchema>("Event", type, setOpen, (v) =>
+  const { error, submit, pending } = useApiSubmit<EventSchema>("Event", type, setOpen, (v) =>
     type === "create"
       ? api.events.create(toEventInput(v))
       : api.events.update(data.id, toEventInput(v)),
@@ -30,7 +30,7 @@ const EventForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const classes: { id: number; name: string }[] = relatedData?.classes ?? [];
 
   return (
-    <FormShell title="event" type={type} error={error} onSubmit={handleSubmit(submit)}>
+    <FormShell title="event" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)}>
       <InputField label="Title" name="title" defaultValue={data?.title} register={register} error={errors.title} />
       <InputField label="Description" name="description" defaultValue={data?.description} register={register} error={errors.description} />
       <InputField label="Start time" name="startTime" type="datetime-local" defaultValue={toDateTimeLocal(data?.startTime)} register={register} error={errors.startTime} />

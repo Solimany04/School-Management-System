@@ -16,7 +16,7 @@ const SubjectForm = ({ type, data, setOpen, relatedData }: FormProps) => {
     resolver: zodResolver(subjectSchema),
   });
 
-  const { error, submit } = useApiSubmit<SubjectSchema>("Subject", type, setOpen, (v) =>
+  const { error, submit, pending } = useApiSubmit<SubjectSchema>("Subject", type, setOpen, (v) =>
     type === "create"
       ? api.subjects.create(toSubjectInput(v))
       : api.subjects.update(data.id, toSubjectInput(v)),
@@ -25,7 +25,7 @@ const SubjectForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const { teachers } = relatedData;
 
   return (
-    <FormShell title="subject" type={type} error={error} onSubmit={handleSubmit(submit)} wrap={false}>
+    <FormShell title="subject" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)} wrap={false}>
 
       <div className="flex justify-between flex-wrap gap-4">
         <InputField

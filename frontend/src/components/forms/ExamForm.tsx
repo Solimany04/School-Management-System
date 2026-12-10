@@ -19,14 +19,14 @@ const ExamForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   } = useForm<ExamSchemaFormInput, unknown, ExamSchema>({
     resolver: zodResolver(examSchema),
   });
-  const { error, submit } = useApiSubmit<ExamSchema>("Exam", type, setOpen, (v) =>
+  const { error, submit, pending } = useApiSubmit<ExamSchema>("Exam", type, setOpen, (v) =>
     type === "create" ? api.exams.create(toExamInput(v)) : api.exams.update(data.id, toExamInput(v)),
   );
   // Teachers only get their own lessons; the API scopes the lookup by user.
   const lessons: LookupLesson[] = relatedData?.lessons ?? [];
 
   return (
-    <FormShell title="exam" type={type} error={error} onSubmit={handleSubmit(submit)}>
+    <FormShell title="exam" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)}>
       <InputField label="Exam title" name="title" defaultValue={data?.title} register={register} error={errors.title} />
       <InputField label="Start Date" name="startTime" type="datetime-local" defaultValue={toDateTimeLocal(data?.startTime)} register={register} error={errors.startTime} />
       <InputField label="End Date" name="endTime" type="datetime-local" defaultValue={toDateTimeLocal(data?.endTime)} register={register} error={errors.endTime} />

@@ -30,7 +30,7 @@ const ResultForm = ({ type, data, setOpen, relatedData }: FormProps) => {
       studentId: data?.studentId ?? "",
     },
   });
-  const { error, submit } = useApiSubmit<ResultSchema>("Result", type, setOpen, (v) =>
+  const { error, submit, pending } = useApiSubmit<ResultSchema>("Result", type, setOpen, (v) =>
     type === "create"
       ? api.results.create(toResultInput(v))
       : api.results.update(data.id, toResultInput(v)),
@@ -46,7 +46,7 @@ const ResultForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const { students, loading } = useClassStudents(classId);
 
   return (
-    <FormShell title="result" type={type} error={error} onSubmit={handleSubmit(submit)}>
+    <FormShell title="result" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)}>
       <InputField label="Score (0-100)" name="score" type="number" defaultValue={data?.score?.toString()} register={register} error={errors.score} />
       <SelectField
         label="Student"

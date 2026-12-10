@@ -16,7 +16,7 @@ const ClassForm = ({ type, data, setOpen, relatedData }: FormProps) => {
     resolver: zodResolver(classSchema),
   });
 
-  const { error, submit } = useApiSubmit<ClassSchema>("Class", type, setOpen, (v) =>
+  const { error, submit, pending } = useApiSubmit<ClassSchema>("Class", type, setOpen, (v) =>
     type === "create"
       ? api.classes.create(toClassInput(v))
       : api.classes.update(data.id, toClassInput(v)),
@@ -25,7 +25,7 @@ const ClassForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const { teachers, grades } = relatedData;
 
   return (
-    <FormShell title="class" type={type} error={error} onSubmit={handleSubmit(submit)} wrap={false}>
+    <FormShell title="class" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)} wrap={false}>
 
       <div className="flex justify-between flex-wrap gap-4">
         <InputField

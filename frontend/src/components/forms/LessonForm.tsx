@@ -27,7 +27,7 @@ const LessonForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   } = useForm<LessonSchemaFormInput, unknown, LessonSchema>({
     resolver: zodResolver(lessonSchema),
   });
-  const { error, submit } = useApiSubmit<LessonSchema>("Lesson", type, setOpen, (v) =>
+  const { error, submit, pending } = useApiSubmit<LessonSchema>("Lesson", type, setOpen, (v) =>
     type === "create"
       ? api.lessons.create(toLessonInput(v))
       : api.lessons.update(data.id, toLessonInput(v)),
@@ -35,7 +35,7 @@ const LessonForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const { subjects = [], classes = [], teachers = [] } = relatedData ?? {};
 
   return (
-    <FormShell title="lesson" type={type} error={error} onSubmit={handleSubmit(submit)}>
+    <FormShell title="lesson" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)}>
       <InputField label="Lesson name" name="name" defaultValue={data?.name} register={register} error={errors.name} />
       <SelectField
         label="Day"
