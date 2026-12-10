@@ -69,7 +69,10 @@ Preview deployments get their own `*.vercel.app` URL, which Django trusts throug
 ## CI/CD (v0.3, GitHub Actions)
 
 - `.github/workflows/ci.yml` runs on every PR and push to `main`: frontend lint, TS 7 type check, build; backend ruff, missing-migration check, `check --deploy`, pytest on Postgres 17.
-- `.github/workflows/deploy-production.yml` runs when CI passes on `main`: `migrate` against Neon's direct URL, then `vercel deploy --prod`, then a `/api/health/` smoke test. `vercel.json` turns off Vercel's own Git deploys for `main`, so this pipeline is the only way production changes. Actions > Deploy production > **Run workflow** re-deploys by hand.
+- `.github/workflows/deploy-production.yml` runs when CI passes on `main`: `migrate` against Neon's direct URL, then `vercel deploy --prod`, then a `/api/health/` smoke test. Actions > Deploy production > **Run workflow** re-deploys by hand.
+- `.github/workflows/preview.yml` runs on every PR from this repo: creates (or reuses) Neon branch `preview/pr-<n>` from production, migrates it, runs `vercel deploy` with `DATABASE_URL` overridden to the branch's pooled URL, and comments the link on the PR. Closing the PR deletes the branch; Neon also expires it after 14 days as a safety net (the next push recreates it).
+- `vercel.json` sets `git.deploymentEnabled: false`, so Vercel never deploys on its own; these two workflows are the only way anything ships.
+- If the Neon integration in Vercel has its own "create a branch per preview" option turned on, turn it off: the workflow owns preview branches.
 
 ### One-time setup (GitHub repo > Settings)
 1. **Secrets and variables > Actions > Repository secrets**:
@@ -77,7 +80,8 @@ Preview deployments get their own `*.vercel.app` URL, which Django trusts throug
    - `VERCEL_PROJECT_ID`: Vercel > project > Settings > General > Project ID (`prj_...`).
    - `VERCEL_ORG_ID`: Vercel > Account Settings > General > your ID (`team_...`). The pair also appears in `.vercel/project.json` after `vercel link`.
 2. **Environments > New environment** `production`. Under *Environment secrets* add `NEON_DIRECT_URL` = the `DATABASE_URL_UNPOOLED` value (the host without `-pooler`). Optional: *Deployment branches and tags* > Selected branches > `main`.
-3. Optional: repository variable `PRODUCTION_URL` if the site moves to a custom domain (the smoke test uses it).
+3. For previews: repository secret `NEON_API_KEY` (Neon console > Account settings > API keys) and repository **variable** `NEON_PROJECT_ID` (Neon > project > Settings > General, e.g. `cool-name-123456`).
+4. Optional: repository variable `PRODUCTION_URL` if the site moves to a custom domain (the smoke test uses it).
 
 ## Measuring cold start and warm requests
 Run after at least 15 minutes idle (first run = cold), then again immediately (warm):

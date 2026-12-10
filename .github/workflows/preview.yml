@@ -1,0 +1,125 @@
+# Preview per pull request, each with its own database.
+#   PR opened / new commits: create (or reuse) Neon branch `preview/pr-<n>` from production,
+#     migrate it, deploy a Vercel preview that points at it, and comment the URL on the PR.
+#   PR closed or merged: delete the Neon branch.
+# A Neon branch is a copy-on-write clone: instant, and it starts with production's data
+# (so the demo logins work) while writes stay isolated from production.
+name: Preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+# One preview pipeline per PR at a time; a newer push supersedes an older deploy.
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.event.action != 'closed' }}
+
+permissions:
+  contents: read
+  pull-requests: write # to post the preview link
+
+env:
+  NEON_BRANCH: preview/pr-${{ github.event.pull_request.number }}
+
+jobs:
+  deploy:
+    name: Deploy preview
+    # Secrets are not available to PRs from forks, so only run for branches of this repo.
+    if: >-
+      github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: preview
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Expiry date for the branch
+        id: expiry
+        run: echo "at=$(date -u -d '+14 days' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Create Neon branch
+        id: neon
+        uses: neondatabase/create-branch-action@v6
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+          branch_name: ${{ env.NEON_BRANCH }}
+          # Safety net: Neon deletes the branch itself after 14 days even if cleanup never runs.
+          expires_at: ${{ steps.expiry.outputs.at }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: backend/.python-version
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - run: pip install -r requirements.txt
+        working-directory: backend
+
+      - name: Migrate the branch database
+        working-directory: backend
+        env:
+          NEON_DIRECT_URL: ${{ steps.neon.outputs.db_url }}
+        run: ./scripts/manage_remote.sh migrate --noinput
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - run: npm install --global vercel@68
+
+      - name: Deploy to Vercel (preview)
+        id: deploy
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        # --env sets runtime variables for this one deployment, overriding the project's
+        # Preview values: the Django service talks to the PR's branch, not production.
+        run: |
+          url=$(vercel deploy --yes --token="${{ secrets.VERCEL_TOKEN }}" \
+            --env DATABASE_URL="${{ steps.neon.outputs.db_url_pooled }}" \
+            --env DB_POOLER=True)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Comment the preview link on the PR
+        uses: actions/github-script@v8
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          # Console link only: the connection string holds the DB password, and PR comments are public.
+          NEON_BRANCH_URL: https://console.neon.tech/app/projects/${{ vars.NEON_PROJECT_ID }}/branches/${{ steps.neon.outputs.branch_id }}
+        with:
+          script: |
+            const marker = '<!-- preview-deploy -->';
+            const body = [
+              marker,
+              `**Preview** for ${process.env.SHA.slice(0, 7)}: ${process.env.URL}`,
+              `Database: Neon branch [\`${process.env.NEON_BRANCH}\`](${process.env.NEON_BRANCH_URL}) (copy of production, deleted when this PR closes). Connection string: open the branch > Connect.`,
+              'Check: `/api/health/`, `/api/docs/`. Preview URLs need your Vercel login.',
+            ].join('\n\n');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const mine = comments.find(c => c.body?.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+  cleanup:
+    name: Delete preview database
+    if: >-
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A PR that never got a preview has no branch to delete; don't paint the closed PR red.
+    continue-on-error: true
+    steps:
+      - uses: neondatabase/delete-branch-action@v3
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+          branch: ${{ env.NEON_BRANCH }}
