@@ -25,6 +25,32 @@ const nextConfig = {
 
   // Keep the URL exactly as the client sent it; do not redirect "/x/" to "/x".
   skipTrailingSlashRedirect: true,
+
+  // Don't advertise the framework in an "X-Powered-By: Next.js" header.
+  poweredByHeader: false,
+
+  // Security headers on every page Next.js serves. Django sets its own on /api/*
+  // (SecurityMiddleware + XFrameOptionsMiddleware).
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          // No other site may put the dashboard in an iframe (clickjacking).
+          { key: "X-Frame-Options", value: "DENY" },
+          // Browsers must trust the Content-Type we send, not guess it.
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          // Other sites see only our origin in the Referer header, never a full URL.
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          // The app needs no camera, microphone or location.
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=()",
+          },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;
