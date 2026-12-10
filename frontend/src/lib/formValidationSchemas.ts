@@ -1,8 +1,15 @@
 import { z } from "zod";
-import { SEXES } from "@/lib/api/types";
+import { SEXES, WEEKDAYS } from "@/lib/api/types";
 import type {
+  AnnouncementInput,
+  AssignmentInput,
+  AttendanceInput,
   ClassInput,
+  EventInput,
   ExamInput,
+  LessonInput,
+  ParentInput,
+  ResultInput,
   StudentInput,
   SubjectInput,
   TeacherInput,
@@ -159,4 +166,132 @@ export const toExamInput = (v: ExamSchema): ExamInput => ({
   startTime: v.startTime.toISOString(),
   endTime: v.endTime.toISOString(),
   lessonId: v.lessonId,
+});
+
+// ------------------------------------------------------------- v0.4: the other forms
+
+const requiredId = (what: string) => z.coerce.number(`${what} is required!`).min(1, `${what} is required!`);
+/** A select whose empty option means "none" (sent as null). */
+const optionalId = z
+  .union([z.literal(""), z.coerce.number()])
+  .optional()
+  .transform((v) => (v === "" || v === undefined ? null : v));
+
+export const parentSchema = z.object({
+  username: z
+    .string()
+    .min(3, "Username must be at least 3 characters long!")
+    .max(20, "Username must be at most 20 characters long!"),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters long!")
+    .optional()
+    .or(z.literal("")),
+  name: z.string().min(1, "First name is required!"),
+  surname: z.string().min(1, "Last name is required!"),
+  email: z.email("Invalid email address!").optional().or(z.literal("")),
+  phone: z.string().min(1, "Phone is required!"),
+  address: z.string().min(1, "Address is required!"),
+});
+export type ParentSchema = z.output<typeof parentSchema>;
+export type ParentSchemaFormInput = z.input<typeof parentSchema>;
+
+export const lessonSchema = z.object({
+  name: z.string().min(1, "Lesson name is required!"),
+  day: z.enum(WEEKDAYS, "Day is required!"),
+  startTime: z.string().min(1, "Start time is required!"),
+  endTime: z.string().min(1, "End time is required!"),
+  subjectId: requiredId("Subject"),
+  classId: requiredId("Class"),
+  teacherId: requiredId("Teacher"),
+});
+export type LessonSchema = z.output<typeof lessonSchema>;
+export type LessonSchemaFormInput = z.input<typeof lessonSchema>;
+
+export const assignmentSchema = z.object({
+  title: z.string().min(1, "Title is required!"),
+  startDate: z.coerce.date("Start date is required!"),
+  dueDate: z.coerce.date("Due date is required!"),
+  lessonId: requiredId("Lesson"),
+});
+export type AssignmentSchema = z.output<typeof assignmentSchema>;
+export type AssignmentSchemaFormInput = z.input<typeof assignmentSchema>;
+
+export const resultSchema = z
+  .object({
+    score: z.coerce.number("Score is required!").min(0).max(100, "Score is 0 to 100!"),
+    examId: optionalId,
+    assignmentId: optionalId,
+    studentId: requiredId("Student"),
+  })
+  .refine((v) => (v.examId === null) !== (v.assignmentId === null), {
+    message: "Pick an exam or an assignment (one of them).",
+    path: ["examId"],
+  });
+export type ResultSchema = z.output<typeof resultSchema>;
+export type ResultSchemaFormInput = z.input<typeof resultSchema>;
+
+export const attendanceSchema = z.object({
+  date: z.string().min(1, "Date is required!"),
+  present: z.boolean(),
+  studentId: requiredId("Student"),
+  lessonId: requiredId("Lesson"),
+});
+export type AttendanceSchema = z.output<typeof attendanceSchema>;
+export type AttendanceSchemaFormInput = z.input<typeof attendanceSchema>;
+
+export const eventSchema = z.object({
+  title: z.string().min(1, "Title is required!"),
+  description: z.string().min(1, "Description is required!"),
+  startTime: z.coerce.date("Start time is required!"),
+  endTime: z.coerce.date("End time is required!"),
+  classId: optionalId,
+});
+export type EventSchema = z.output<typeof eventSchema>;
+export type EventSchemaFormInput = z.input<typeof eventSchema>;
+
+export const announcementSchema = z.object({
+  title: z.string().min(1, "Title is required!"),
+  description: z.string().min(1, "Description is required!"),
+  date: z.coerce.date("Date is required!"),
+  classId: optionalId,
+});
+export type AnnouncementSchema = z.output<typeof announcementSchema>;
+export type AnnouncementSchemaFormInput = z.input<typeof announcementSchema>;
+
+export const toParentInput = (v: ParentSchema): ParentInput => ({
+  username: v.username,
+  ...withPassword(v.password),
+  name: v.name,
+  surname: v.surname,
+  email: v.email ?? "",
+  phone: v.phone,
+  address: v.address,
+});
+
+export const toLessonInput = (v: LessonSchema): LessonInput => v;
+
+export const toAssignmentInput = (v: AssignmentSchema): AssignmentInput => ({
+  title: v.title,
+  startDate: v.startDate.toISOString(),
+  dueDate: v.dueDate.toISOString(),
+  lessonId: v.lessonId,
+});
+
+export const toResultInput = (v: ResultSchema): ResultInput => v;
+export const toAttendanceInput = (v: AttendanceSchema): AttendanceInput => v;
+
+export const toEventInput = (v: EventSchema): EventInput => ({
+  title: v.title,
+  description: v.description,
+  startTime: v.startTime.toISOString(),
+  endTime: v.endTime.toISOString(),
+  classId: v.classId,
+});
+
+export const toAnnouncementInput = (v: AnnouncementSchema): AnnouncementInput => ({
+  title: v.title,
+  description: v.description,
+  date: v.date.toISOString(),
+  classId: v.classId,
 });

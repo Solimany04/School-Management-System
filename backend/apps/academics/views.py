@@ -1,9 +1,12 @@
 from django.db.models import Count, Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics
+from rest_framework.decorators import action
+from rest_framework.response import Response
 
 from apps.accounts.models import Role
 from apps.core.api import RolePermission, ScopedModelViewSet
+from apps.core.models import weekday_order
 
 from .filters import (
     AssignmentFilter,
@@ -17,6 +20,7 @@ from .models import Assignment, Attendance, Exam, Grade, Lesson, Result, SchoolC
 from .serializers import (
     AssignmentSerializer,
     AttendanceSerializer,
+    BulkAttendanceSerializer,
     ExamSerializer,
     GradeSerializer,
     LessonLookupSerializer,
@@ -108,6 +112,19 @@ class AttendanceViewSet(ScopedModelViewSet):
     write_roles = STAFF
     ordering_fields = ["date"]
 
+    @extend_schema(request=BulkAttendanceSerializer, responses=AttendanceSerializer(many=True))
+    @action(detail=False, methods=["post"], filter_backends=[], pagination_class=None)
+    def bulk(self, request):
+        """POST /api/attendance/bulk/: mark a whole class for one lesson and date.
+
+        `{lessonId, date, records: [{studentId, present}]}`. Existing marks for the same
+        student, lesson and date are updated, so a teacher can correct and re-submit.
+        """
+        serializer = BulkAttendanceSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        rows = serializer.save()
+        return Response(AttendanceSerializer(rows, many=True).data, status=201)
+
 
 # --- Lookups: short, unpaginated option lists for form dropdowns.
 
@@ -156,4 +173,6 @@ class LessonLookupView(LookupView):
         qs = super().get_queryset()
         if self.request.user.role == Role.TEACHER:
             qs = qs.taught_by(self.request.user)
-        return qs
+        # Alphabetical for the dropdown; the same lesson name repeats across the
+        # week, so break ties in timetable order (Sunday first).
+        return qs.order_by("name", weekday_order(), "start_time")

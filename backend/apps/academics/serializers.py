@@ -1,5 +1,6 @@
 """API shapes for academics. JSON is camelCase: each field maps to a model field via `source`."""
 
+from django.db import transaction
 from rest_framework import serializers
 
 from apps.accounts.models import Role
@@ -113,9 +114,12 @@ class LessonSerializer(CleanModelSerializer):
 
 
 class LessonLookupSerializer(serializers.ModelSerializer):
+    classId = serializers.IntegerField(source="school_class_id", read_only=True)
+    startTime = serializers.TimeField(source="start_time", format="%H:%M", read_only=True)
+
     class Meta:
         model = Lesson
-        fields = ["id", "name"]
+        fields = ["id", "name", "classId", "day", "startTime"]
 
 
 class _LessonOwnedSerializer(CleanModelSerializer):
@@ -220,3 +224,54 @@ class AttendanceSerializer(CleanModelSerializer):
     def validate_lessonId(self, lesson):
         check_own_lesson(self, lesson, "lessonId")
         return lesson
+
+
+class AttendanceMarkSerializer(serializers.Serializer):
+    studentId = serializers.IntegerField()
+    present = serializers.BooleanField()
+
+
+class BulkAttendanceSerializer(serializers.Serializer):
+    """One lesson on one date, many students: the whole class in one request.
+
+    Saving is an upsert per student (re-submitting corrects earlier marks) and runs in
+    one transaction, so either every mark is saved or none is.
+    """
+
+    lessonId = serializers.PrimaryKeyRelatedField(source="lesson", queryset=Lesson.objects.all())
+    date = serializers.DateField()
+    records = AttendanceMarkSerializer(many=True, allow_empty=False)
+
+    def validate_lessonId(self, lesson):
+        check_own_lesson(self, lesson, "lessonId")
+        return lesson
+
+    def validate(self, attrs):
+        ids = [r["studentId"] for r in attrs["records"]]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError({"records": ["Each student can appear only once."]})
+        lesson = attrs["lesson"]
+        in_class = set(
+            Student.objects.active()
+            .filter(pk__in=ids, school_class_id=lesson.school_class_id)
+            .values_list("pk", flat=True)
+        )
+        outside = sorted(set(ids) - in_class)
+        if outside:
+            raise serializers.ValidationError(
+                {"records": [f"Not active students of this lesson's class: {outside}."]}
+            )
+        return attrs
+
+    def save(self):
+        lesson, day = self.validated_data["lesson"], self.validated_data["date"]
+        with transaction.atomic():
+            return [
+                Attendance.objects.update_or_create(
+                    lesson=lesson,
+                    date=day,
+                    student_id=r["studentId"],
+                    defaults={"present": r["present"]},
+                )[0]
+                for r in self.validated_data["records"]
+            ]

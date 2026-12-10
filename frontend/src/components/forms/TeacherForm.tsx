@@ -4,23 +4,11 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import InputField from "../InputField";
 import Image from "next/image";
-import { Dispatch, SetStateAction, useState } from "react";
 import { teacherSchema, TeacherSchema, TeacherSchemaFormInput, toTeacherInput } from "@/lib/formValidationSchemas";
-import { api, formatApiError } from "@/lib/api";
-import { useRouter } from "next/navigation";
-import { toast } from "react-toastify";
+import { api } from "@/lib/api";
+import FormShell, { FormProps, useApiSubmit } from "./FormShell";
 
-const TeacherForm = ({
-  type,
-  data,
-  setOpen,
-  relatedData,
-}: {
-  type: "create" | "update";
-  data?: any;
-  setOpen: Dispatch<SetStateAction<boolean>>;
-  relatedData?: any;
-}) => {
+const TeacherForm = ({ type, data, setOpen, relatedData }: FormProps) => {
   const {
     register,
     handleSubmit,
@@ -29,32 +17,16 @@ const TeacherForm = ({
     resolver: zodResolver(teacherSchema),
   });
 
-  const [error, setError] = useState<string | null>(null);
-  const router = useRouter();
-
-  const onSubmit = handleSubmit(async (values) => {
-    setError(null);
-    try {
-      if (type === "create") {
-        await api.teachers.create(toTeacherInput(values));
-      } else {
-        await api.teachers.update(data.id, toTeacherInput(values));
-      }
-      toast(`Teacher has been ${type === "create" ? "created" : "updated"}!`);
-      setOpen(false);
-      router.refresh();
-    } catch (e) {
-      setError(formatApiError(e));
-    }
-  });
+  const { error, submit, pending } = useApiSubmit<TeacherSchema>("Teacher", type, setOpen, (v) =>
+    type === "create"
+      ? api.teachers.create(toTeacherInput(v))
+      : api.teachers.update(data.id, toTeacherInput(v)),
+  );
 
   const { subjects } = relatedData;
 
   return (
-    <form className="flex flex-col gap-8" onSubmit={onSubmit}>
-      <h1 className="text-xl font-semibold">
-        {type === "create" ? "Create a new teacher" : "Update the teacher"}
-      </h1>
+    <FormShell title="teacher" type={type} error={error} pending={pending} onSubmit={handleSubmit(submit)} wrap={false}>
       <span className="text-xs text-gray-400 font-medium">
         Authentication Information
       </span>
@@ -186,11 +158,7 @@ const TeacherForm = ({
           <span>Photo upload coming soon</span>
         </button>
       </div>
-      {error && <span className="text-red-500">{error}</span>}
-      <button className="bg-blue-400 text-white p-2 rounded-md">
-        {type === "create" ? "Create" : "Update"}
-      </button>
-    </form>
+    </FormShell>
   );
 };
 

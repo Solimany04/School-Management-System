@@ -1,14 +1,14 @@
 "use client";
 
-import { api } from "@/lib/api";
+import { api, formatApiError } from "@/lib/api";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { Dispatch, SetStateAction, useState } from "react";
+import { Dispatch, SetStateAction, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { FormContainerProps } from "./FormContainer";
 
-// Delete goes through the API client. Only some resources have forms so far.
+// Delete goes through the API client.
 const deleteMap: Record<
   FormContainerProps["table"],
   (id: string | number) => Promise<void>
@@ -27,11 +27,7 @@ const deleteMap: Record<
   announcement: (id) => api.announcements.delete(id),
 };
 
-// USE LAZY LOADING
-
-// import TeacherForm from "./forms/TeacherForm";
-// import StudentForm from "./forms/StudentForm";
-
+// Forms are lazy-loaded so each list page only ships the one it opens.
 const TeacherForm = dynamic(() => import("./forms/TeacherForm"), {
   loading: () => <h1>Loading...</h1>,
 });
@@ -47,7 +43,30 @@ const ClassForm = dynamic(() => import("./forms/ClassForm"), {
 const ExamForm = dynamic(() => import("./forms/ExamForm"), {
   loading: () => <h1>Loading...</h1>,
 });
-// TODO: OTHER FORMS
+const ParentForm = dynamic(() => import("./forms/ParentForm"), {
+  loading: () => <h1>Loading...</h1>,
+});
+const LessonForm = dynamic(() => import("./forms/LessonForm"), {
+  loading: () => <h1>Loading...</h1>,
+});
+const AssignmentForm = dynamic(() => import("./forms/AssignmentForm"), {
+  loading: () => <h1>Loading...</h1>,
+});
+const ResultForm = dynamic(() => import("./forms/ResultForm"), {
+  loading: () => <h1>Loading...</h1>,
+});
+const AttendanceForm = dynamic(() => import("./forms/AttendanceForm"), {
+  loading: () => <h1>Loading...</h1>,
+});
+const AttendanceRosterForm = dynamic(() => import("./forms/AttendanceRosterForm"), {
+  loading: () => <h1>Loading...</h1>,
+});
+const EventForm = dynamic(() => import("./forms/EventForm"), {
+  loading: () => <h1>Loading...</h1>,
+});
+const AnnouncementForm = dynamic(() => import("./forms/AnnouncementForm"), {
+  loading: () => <h1>Loading...</h1>,
+});
 
 const forms: {
   [key: string]: (
@@ -96,7 +115,31 @@ const forms: {
       setOpen={setOpen}
       relatedData={relatedData}
     />
-    // TODO OTHER LIST ITEMS
+  ),
+  parent: (setOpen, type, data, relatedData) => (
+    <ParentForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
+  ),
+  lesson: (setOpen, type, data, relatedData) => (
+    <LessonForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
+  ),
+  assignment: (setOpen, type, data, relatedData) => (
+    <AssignmentForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
+  ),
+  result: (setOpen, type, data, relatedData) => (
+    <ResultForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
+  ),
+  // Create = a sheet for the whole class; update = fix one student's mark.
+  attendance: (setOpen, type, data, relatedData) =>
+    type === "create" ? (
+      <AttendanceRosterForm type={type} setOpen={setOpen} relatedData={relatedData} />
+    ) : (
+      <AttendanceForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
+    ),
+  event: (setOpen, type, data, relatedData) => (
+    <EventForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
+  ),
+  announcement: (setOpen, type, data, relatedData) => (
+    <AnnouncementForm type={type} data={data} setOpen={setOpen} relatedData={relatedData} />
   ),
 };
 
@@ -112,9 +155,12 @@ const DeleteForm = ({
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const inFlight = useRef(false); // blocks a double click before the re-render
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
     setPending(true);
     setError(null);
     try {
@@ -123,8 +169,9 @@ const DeleteForm = ({
       setOpen(false);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong!");
+      setError(formatApiError(err));
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   };
