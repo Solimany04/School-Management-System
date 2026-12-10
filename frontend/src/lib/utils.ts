@@ -1,47 +1,32 @@
-// IT APPEARS THAT BIG CALENDAR SHOWS THE LAST WEEK WHEN THE CURRENT DAY IS A WEEKEND.
-// FOR THIS REASON WE'LL GET THE LAST WEEK AS THE REFERENCE WEEK.
-// IN THE TUTORIAL WE'RE TAKING THE NEXT WEEK AS THE REFERENCE WEEK.
+import { WEEKDAYS, type Weekday } from "@/lib/api/types";
 
-const getLatestMonday = (): Date => {
-  const today = new Date();
-  const dayOfWeek = today.getDay();
-  const daysSinceMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-  const latestMonday = today;
-  latestMonday.setDate(today.getDate() - daysSinceMonday);
-  return latestMonday;
+/** The Sunday that starts the current school week (the school week is Sunday..Thursday). */
+export const currentWeekSunday = (): Date => {
+  const d = new Date();
+  d.setDate(d.getDate() - d.getDay()); // getDay(): Sunday = 0
+  d.setHours(0, 0, 0, 0);
+  return d;
 };
 
-export const adjustScheduleToCurrentWeek = (
-  lessons: { title: string; start: Date; end: Date }[]
+/** "09:30:00" on a given weekday of the current school week, as a Date. */
+const atTime = (sunday: Date, day: Weekday, time: string): Date => {
+  const [h, m, s] = time.split(":").map(Number);
+  const d = new Date(sunday);
+  d.setDate(sunday.getDate() + WEEKDAYS.indexOf(day));
+  d.setHours(h, m, s || 0, 0);
+  return d;
+};
+
+/** Weekly timetable slots placed on this week's dates, for the calendar. */
+export const lessonsThisWeek = (
+  lessons: { name: string; day: Weekday; startTime: string; endTime: string }[],
 ): { title: string; start: Date; end: Date }[] => {
-  const latestMonday = getLatestMonday();
-
-  return lessons.map((lesson) => {
-    const lessonDayOfWeek = lesson.start.getDay();
-
-    const daysFromMonday = lessonDayOfWeek === 0 ? 6 : lessonDayOfWeek - 1;
-
-    const adjustedStartDate = new Date(latestMonday);
-
-    adjustedStartDate.setDate(latestMonday.getDate() + daysFromMonday);
-    adjustedStartDate.setHours(
-      lesson.start.getHours(),
-      lesson.start.getMinutes(),
-      lesson.start.getSeconds()
-    );
-    const adjustedEndDate = new Date(adjustedStartDate);
-    adjustedEndDate.setHours(
-      lesson.end.getHours(),
-      lesson.end.getMinutes(),
-      lesson.end.getSeconds()
-    );
-
-    return {
-      title: lesson.title,
-      start: adjustedStartDate,
-      end: adjustedEndDate,
-    };
-  });
+  const sunday = currentWeekSunday();
+  return lessons.map((l) => ({
+    title: l.name,
+    start: atTime(sunday, l.day, l.startTime),
+    end: atTime(sunday, l.day, l.endTime),
+  }));
 };
 
 /** Format an ISO date-time as the "YYYY-MM-DDTHH:mm" value <input type="datetime-local"> expects. */
