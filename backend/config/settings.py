@@ -202,7 +202,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "School Management System API",
     "DESCRIPTION": "REST API for the School Management System.",
-    "VERSION": "0.2.0",
+    "VERSION": "0.4.0",
     "SERVE_INCLUDE_SCHEMA": False,  # don't list the schema endpoint inside itself
     # Document both auth schemes: the session cookie and the JWT bearer header.
     "SECURITY": [{"cookieAuth": []}, {"jwtAuth": []}],

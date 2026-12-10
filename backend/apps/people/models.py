@@ -4,6 +4,14 @@ from django.db import models
 
 from apps.accounts.models import Role
 from apps.core.models import Sex, TimeStampedModel
+from apps.core.querysets import ScopedQuerySet
+
+
+class TeacherQuerySet(ScopedQuerySet):
+    def for_user(self, user):
+        if user.role in (Role.ADMIN, Role.TEACHER):
+            return self
+        return self.none()  # students/parents: widened in the people PR
 
 
 class Profile(TimeStampedModel):
@@ -57,6 +65,8 @@ class Parent(Profile):
 class Teacher(Profile, PersonDetails):
     ROLE = Role.TEACHER
     subjects = models.ManyToManyField("academics.Subject", blank=True, related_name="teachers")
+
+    objects = TeacherQuerySet.as_manager()
 
     class Meta:
         ordering = ["user__last_name", "user__first_name"]
