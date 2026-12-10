@@ -2,11 +2,34 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
 
+from apps.accounts.models import Role
 from apps.core.models import TimeStampedModel, Weekday
+from apps.core.querysets import ScopedQuerySet
+
+
+class SharedQuerySet(ScopedQuerySet):
+    """Reference data every signed-in user may read (grade levels, subject names)."""
+
+    def for_user(self, user):
+        return self
+
+
+class SchoolClassQuerySet(ScopedQuerySet):
+    def for_user(self, user):
+        if user.role in (Role.ADMIN, Role.TEACHER):
+            return self
+        if user.role == Role.STUDENT:
+            return self.filter(students=user.pk)  # profile pk == user pk
+        if user.role == Role.PARENT:
+            # A parent with two children in one class must not see it twice.
+            return self.filter(students__parent=user.pk).distinct()
+        return self.none()
 
 
 class Grade(TimeStampedModel):
     level = models.PositiveSmallIntegerField(unique=True)
+
+    objects = SharedQuerySet.as_manager()
 
     class Meta:
         ordering = ["level"]
@@ -17,6 +40,8 @@ class Grade(TimeStampedModel):
 
 class Subject(TimeStampedModel):
     name = models.CharField(max_length=100, unique=True)
+
+    objects = SharedQuerySet.as_manager()
 
     class Meta:
         ordering = ["name"]
@@ -33,6 +58,8 @@ class SchoolClass(TimeStampedModel):
         "people.Teacher", null=True, blank=True, on_delete=models.SET_NULL, related_name="classes"
     )
     grade = models.ForeignKey(Grade, on_delete=models.PROTECT, related_name="classes")
+
+    objects = SchoolClassQuerySet.as_manager()
 
     class Meta:
         verbose_name = "class"

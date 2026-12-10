@@ -54,6 +54,8 @@ def csrf_api():
 
 
 # --- Domain factories: small functions that build valid rows; override what a test cares about.
+# Defaults for related rows are built only when not passed (`kw.setdefault(k, make())` would
+# build them every time, leaving stray rows that break count-based tests).
 # Counter so unique fields (username, phone, names) never collide inside one test.
 _seq = itertools.count(1)
 
@@ -83,7 +85,8 @@ def factory(db, make_user):
             )
 
         def school_class(self, **kw):
-            kw.setdefault("grade", self.grade())
+            if "grade" not in kw:
+                kw["grade"] = self.grade()
             return SchoolClass.objects.create(
                 **{"name": f"Class {next(_seq)}", "capacity": 30, **kw}
             )
@@ -91,24 +94,30 @@ def factory(db, make_user):
         def student(self, **kw):
             n = next(_seq)
             user = make_user("student", username=f"student_{n}")
-            kw.setdefault("parent", self.parent())
-            kw.setdefault("school_class", self.school_class())
+            if "parent" not in kw:
+                kw["parent"] = self.parent()
+            if "school_class" not in kw:
+                kw["school_class"] = self.school_class()
             return Student.objects.create(
                 **{"user": user, "address": "1 Main St", "blood_type": "O+", "sex": "FEMALE",
                    "birthday": date(2012, 1, 1), **kw}
             )  # fmt: skip
 
         def lesson(self, **kw):
-            kw.setdefault("subject", self.subject())
-            kw.setdefault("school_class", self.school_class())
-            kw.setdefault("teacher", self.teacher())
+            if "subject" not in kw:
+                kw["subject"] = self.subject()
+            if "school_class" not in kw:
+                kw["school_class"] = self.school_class()
+            if "teacher" not in kw:
+                kw["teacher"] = self.teacher()
             return Lesson.objects.create(
                 **{"name": "Lesson", "day": "MONDAY", "start_time": time(9), "end_time": time(10),
                    **kw}
             )  # fmt: skip
 
         def exam(self, **kw):
-            kw.setdefault("lesson", self.lesson())
+            if "lesson" not in kw:
+                kw["lesson"] = self.lesson()
             start = datetime(2026, 5, 1, 9, tzinfo=UTC)
             return Exam.objects.create(
                 **{"title": "Exam", "start_time": start, "end_time": start + timedelta(hours=1),
@@ -116,10 +125,44 @@ def factory(db, make_user):
             )  # fmt: skip
 
         def assignment(self, **kw):
-            kw.setdefault("lesson", self.lesson())
+            if "lesson" not in kw:
+                kw["lesson"] = self.lesson()
             start = datetime(2026, 5, 1, 9, tzinfo=UTC)
             return Assignment.objects.create(
                 **{"title": "HW", "start_date": start, "due_date": start + timedelta(days=7), **kw}
             )  # fmt: skip
 
     return Factory()
+
+
+@pytest.fixture
+def client_for(db):
+    """`client_for(user)` returns an APIClient already logged in as that user."""
+
+    def _client(user):
+        client = APIClient()
+        client.force_authenticate(user)  # skips login + CSRF; auth itself is tested elsewhere
+        return client
+
+    return _client
+
+
+@pytest.fixture
+def people(factory):
+    """One user per role with a real profile, wired together.
+
+    `student` is in `school_class` and is the child of `parent`. `teacher` supervises
+    nothing and teaches nothing yet; tests add what they need.
+    """
+    from types import SimpleNamespace
+
+    parent = factory.parent()
+    school_class = factory.school_class()
+    student = factory.student(parent=parent, school_class=school_class)
+    teacher = factory.teacher()
+    admin = User.objects.create_user(username="admin_x", password=PASSWORD, role=Role.ADMIN)
+    return SimpleNamespace(
+        admin=admin, teacher=teacher.user, student=student.user, parent=parent.user,
+        teacher_profile=teacher, student_profile=student, parent_profile=parent,
+        school_class=school_class,
+    )  # fmt: skip
