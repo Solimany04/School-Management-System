@@ -1,0 +1,50 @@
+# Nightly demo reset: the live demo is public and its logins can create, edit and delete
+# anything, so every night the production database is wiped and reseeded. Whatever visitors
+# did, the next morning the demo looks exactly as `seed_demo` builds it.
+name: Demo reset
+
+on:
+  schedule:
+    # 01:00 UTC = 03:00 in Cairo (04:00 during summer time). GitHub may start it a few
+    # minutes late. Scheduled runs pause after 60 days with no commits to the repository.
+    - cron: "0 1 * * *"
+  workflow_dispatch: # "Run workflow" button in the Actions tab, for a reset right now
+
+# Same group as the production deploy: never reseed while a migration is running.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reset:
+    name: Wipe and reseed the demo (production)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The "production" environment holds NEON_DIRECT_URL and DEMO_PASSWORD.
+    environment: production
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: backend/.python-version
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      # --wipe deletes all school data and every account except non-demo superusers, then
+      # seeds again, in one transaction: if anything fails, the old data stays.
+      - name: Wipe and reseed
+        env:
+          NEON_DIRECT_URL: ${{ secrets.NEON_DIRECT_URL }}
+          DEMO_PASSWORD: ${{ secrets.DEMO_PASSWORD }}
+        run: ./scripts/manage_remote.sh seed_demo --wipe --yes-really
