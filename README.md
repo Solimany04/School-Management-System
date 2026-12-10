@@ -1,25 +1,20 @@
 # School Management System
 
+[![CI](https://github.com/Solimany04/School-Management-System/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Solimany04/School-Management-System/actions/workflows/ci.yml) [![Deploy production](https://github.com/Solimany04/School-Management-System/actions/workflows/deploy-production.yml/badge.svg)](https://github.com/Solimany04/School-Management-System/actions/workflows/deploy-production.yml)
+
+Live demo: https://school-tutorial-next-dashboard-ui.vercel.app (API docs at `/api/docs/`)
+
 A role-based school management dashboard (admin, teacher, student, parent) covering teachers, students, parents, classes, subjects, lessons, exams, assignments, results, attendance, events and announcements.
 
 The goal is a real, deployed system with a hand-written Django backend. The frontend currently runs against a typed API client backed by mock data, so the UI can be developed and demoed before the backend exists.
 
 ## Stack
 
-Current (v0.1):
-
-- Next.js 16 (App Router, Turbopack), React 19, TypeScript 7 (native compiler)
-- Tailwind CSS 4, recharts 3, react-big-calendar, react-calendar
-- react-hook-form + zod 4, react-toastify 11
-- ESLint 9 (flat config, `eslint-config-next`)
-- Typed API client in `frontend/src/lib/api/` with an in-memory mock backend
-
-Planned:
-
-- Django + Django REST Framework, PostgreSQL, drf-spectacular (OpenAPI), django-filter, pytest-django
-- Hybrid auth: Django session cookie for the browser, JWT for services
-- Docker Compose for local development; deployment on Vercel + Neon
-- shadcn/ui and dark mode (v1.3)
+- Frontend: Next.js 16 (App Router, Turbopack), React 19, TypeScript 7 (native compiler), Tailwind CSS 4, recharts 3, react-big-calendar, react-hook-form + zod 4. The typed API client in `frontend/src/lib/api/` still runs on mocks until v0.4.
+- Backend: Django 6.1 + Django REST Framework, PostgreSQL 17, drf-spectacular (OpenAPI), django-filter, pytest-django, ruff.
+- Auth: Django session cookie + CSRF for the browser, JWT (simplejwt) for services.
+- Infra: Docker Compose for local dev. Vercel Services (Next.js + Django on one domain) with Neon Postgres in production. GitHub Actions for CI/CD.
+- Planned: shadcn/ui and dark mode (v1.3).
 
 See [CLAUDE.md](CLAUDE.md) for the full roadmap and [docs/decisions.md](docs/decisions.md) for the decision log (ADRs).
 
@@ -42,12 +37,26 @@ Django apps under `backend/apps/` (an ERD comes in v1.0; design notes in ADR-011
 - `academics`: `Grade`, `SchoolClass`, `Subject`, `Lesson` (weekly slot), `Exam`, `Assignment`, `Result` (exactly one of exam/assignment), `Attendance` (unique per student, lesson, date).
 - `communication`: `Event`, `Announcement` (no class means school-wide).
 
+## CI/CD
+
+All in GitHub Actions (`.github/workflows/`); Vercel's own Git deploys are off.
+
+```
+pull request ─► CI: lint, TS 7 types, build │ ruff, missing-migration check, check --deploy, pytest on Postgres
+             └► Preview: Neon branch preview/pr-<n> (copy of prod) ─► migrate ─► vercel deploy ─► link on PR
+                (branch deleted when the PR closes)
+push to main ─► CI ─passes─► migrate Neon (production) ─► vercel deploy --prod ─► /api/health/ smoke test
+```
+
+Details and one-time secrets setup: [docs/deploy.md](docs/deploy.md#cicd-v03-github-actions). Decision: ADR-014.
+
 ## Repository layout
 
 ```
 frontend/   Next.js app (UI, typed API client with mocks)
 backend/    Django + DRF API (config/ = project settings, apps/ = Django apps)
-docs/       Decision log (ADRs)
+docs/       Decision log (ADRs), deploy guide
+.github/    CI, production deploy, per-PR preview workflows
 docker-compose.yml   Local Postgres + Django
 vercel.json          Vercel Services config (frontend + Django backend); see docs/deploy.md
 ```
