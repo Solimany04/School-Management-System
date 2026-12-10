@@ -151,6 +151,7 @@ Architecture decision records for the School Management System. Newest decisions
   - Keep data access going through querysets and services that can gain a tenant filter in one place (the role-scoped querysets planned for v0.4).
   - The demo seed should be able to create a second school.
   - Per-school settings (owner, 2026-12-10): each school's admin chooses from the dashboard what students may see about their classmates. Until tenancy exists the fixed default is name, surname and photo only (`apps/people/visibility.py`, used by `GET /api/students/classmates/`). Private fields (address, birthday, blood type, phone, parent) can never be exposed by a setting. The tenancy work moves this default into a per-school settings model.
+  - Target schools are primary and secondary (owner, 2026-12-10). A student belongs to one class and attends only that class's lessons, and results and attendance enforce it. University-style credit hours, where a student takes courses with other classes, are out of scope. Supporting them would need an enrollment model (student ↔ lesson or course) in place of the class link.
 - Scope: a portfolio demo with sample schools; commercial use is out of scope (owner, 2026-12-08).
 
 ## ADR-014: CI/CD with GitHub Actions; Actions owns all deploys
