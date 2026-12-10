@@ -14,6 +14,73 @@ class SharedQuerySet(ScopedQuerySet):
         return self
 
 
+def _class_filter(user, prefix):
+    """Q for rows whose class (reached via `prefix`) the student/parent belongs to."""
+    if user.role == Role.STUDENT:
+        return Q(**{f"{prefix}students": user.pk})
+    return Q(**{f"{prefix}students__parent": user.pk})
+
+
+class LessonQuerySet(ScopedQuerySet):
+    def for_user(self, user):
+        if user.role in (Role.ADMIN, Role.TEACHER):
+            return self  # the timetable is not sensitive; teachers see every class's
+        if user.role in (Role.STUDENT, Role.PARENT):
+            return self.filter(_class_filter(user, "school_class__")).distinct()
+        return self.none()
+
+    def taught_by(self, user):
+        return self.filter(teacher=user.pk)
+
+
+class LessonOwnedQuerySet(ScopedQuerySet):
+    """Rows that hang off a lesson (exams, assignments, attendance).
+
+    Teachers see only their own lessons' rows; students/parents only their class's.
+    `lesson_path` is how to reach the lesson from this model.
+    """
+
+    lesson_path = "lesson__"
+
+    def for_user(self, user):
+        p = self.lesson_path
+        if user.role == Role.ADMIN:
+            return self
+        if user.role == Role.TEACHER:
+            return self.filter(**{f"{p}teacher": user.pk})
+        if user.role in (Role.STUDENT, Role.PARENT):
+            return self.filter(_class_filter(user, f"{p}school_class__")).distinct()
+        return self.none()
+
+
+class ResultQuerySet(ScopedQuerySet):
+    def for_user(self, user):
+        if user.role == Role.ADMIN:
+            return self
+        if user.role == Role.TEACHER:
+            return self.filter(
+                Q(exam__lesson__teacher=user.pk) | Q(assignment__lesson__teacher=user.pk)
+            )
+        if user.role == Role.STUDENT:
+            return self.filter(student=user.pk)
+        if user.role == Role.PARENT:
+            return self.filter(student__parent=user.pk)
+        return self.none()
+
+
+class AttendanceQuerySet(ScopedQuerySet):
+    def for_user(self, user):
+        if user.role == Role.ADMIN:
+            return self
+        if user.role == Role.TEACHER:
+            return self.filter(lesson__teacher=user.pk)
+        if user.role == Role.STUDENT:
+            return self.filter(student=user.pk)
+        if user.role == Role.PARENT:
+            return self.filter(student__parent=user.pk)
+        return self.none()
+
+
 class SchoolClassQuerySet(ScopedQuerySet):
     def for_user(self, user):
         if user.role in (Role.ADMIN, Role.TEACHER):
@@ -85,6 +152,8 @@ class Lesson(TimeStampedModel):
     school_class = models.ForeignKey(SchoolClass, on_delete=models.CASCADE, related_name="lessons")
     teacher = models.ForeignKey("people.Teacher", on_delete=models.PROTECT, related_name="lessons")
 
+    objects = LessonQuerySet.as_manager()
+
     class Meta:
         ordering = ["day", "start_time"]
         constraints = [
@@ -120,6 +189,8 @@ class Exam(TimeStampedModel):
     end_time = models.DateTimeField()
     lesson = models.ForeignKey(Lesson, on_delete=models.CASCADE, related_name="exams")
 
+    objects = LessonOwnedQuerySet.as_manager()
+
     class Meta:
         ordering = ["start_time"]
         constraints = [
@@ -137,6 +208,8 @@ class Assignment(TimeStampedModel):
     start_date = models.DateTimeField()
     due_date = models.DateTimeField()
     lesson = models.ForeignKey(Lesson, on_delete=models.CASCADE, related_name="assignments")
+
+    objects = LessonOwnedQuerySet.as_manager()
 
     class Meta:
         ordering = ["due_date"]
@@ -159,6 +232,8 @@ class Result(TimeStampedModel):
         Assignment, null=True, blank=True, on_delete=models.CASCADE, related_name="results"
     )
     student = models.ForeignKey("people.Student", on_delete=models.CASCADE, related_name="results")
+
+    objects = ResultQuerySet.as_manager()
 
     class Meta:
         constraints = [
@@ -206,6 +281,8 @@ class Attendance(TimeStampedModel):
         "people.Student", on_delete=models.CASCADE, related_name="attendances"
     )
     lesson = models.ForeignKey(Lesson, on_delete=models.CASCADE, related_name="attendances")
+
+    objects = AttendanceQuerySet.as_manager()
 
     class Meta:
         ordering = ["-date"]
