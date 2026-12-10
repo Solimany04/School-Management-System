@@ -1,0 +1,103 @@
+# Production deploy: runs after the CI workflow passes on a push to main.
+# Order matters: migrate the Neon database first, then ship the code that expects the new schema.
+# Vercel's own Git deploys for main are turned off in vercel.json, so this is the only way
+# production changes (besides the manual "Run workflow" button below).
+name: Deploy production
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: # manual re-deploy from the Actions tab (deploys main's latest commit)
+
+# Never run two production deploys at once, and never cancel one halfway through a migration.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    name: Migrate Neon (production)
+    # workflow_run fires for failed CI runs too; only continue when CI passed on a push.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The "production" environment holds NEON_DIRECT_URL; only jobs that name it can read it.
+    environment: production
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Deploy exactly the commit CI tested, not whatever main points to now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: backend/.python-version
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      - name: Apply migrations
+        env:
+          NEON_DIRECT_URL: ${{ secrets.NEON_DIRECT_URL }}
+        # manage_remote.sh refuses the pooled URL and sets DEBUG=False + sslmode=require.
+        # --plan prints what will run (visible in the log), then the real run applies it.
+        run: |
+          ./scripts/manage_remote.sh migrate --plan
+          ./scripts/manage_remote.sh migrate --noinput
+
+  deploy:
+    name: Deploy to Vercel (production)
+    needs: migrate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - run: npm install --global vercel@68
+
+      # Remote build: Vercel builds both services exactly as its Git integration did
+      # (Python install, collectstatic, next build). We do not use `vercel build --prebuilt`
+      # because prebuilt output for Services (Beta) with a Python service is undocumented.
+      - name: Deploy
+        id: deploy
+        run: |
+          url=$(vercel deploy --prod --yes --token="${{ secrets.VERCEL_TOKEN }}")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Deployed: $url"
+
+      - name: Smoke test
+        # The production domain, not the hash URL (hash URLs sit behind Vercel Authentication).
+        # Override with a repository variable PRODUCTION_URL if you add a custom domain.
+        env:
+          PROD_URL: ${{ vars.PRODUCTION_URL || 'https://school-tutorial-next-dashboard-ui.vercel.app' }}
+        run: |
+          for i in 1 2 3 4 5; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "$PROD_URL/api/health/")
+            echo "attempt $i: /api/health/ -> $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 10
+          done
+          exit 1

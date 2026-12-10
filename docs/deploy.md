@@ -55,7 +55,7 @@ docker compose run --rm --no-deps -e DEBUG=False -e SECRET_KEY=one-off-admin-com
 This calls `manage.py` directly instead of `manage_remote.sh`. (Before `.gitattributes` forced LF on `*.sh`, a Windows checkout gave the script CRLF line endings and bash failed with `set: pipefail: invalid option name`.) Never paste the connection string into chats or issues; if it leaks, reset the `neondb_owner` password in the Neon console.
 `--no-deps` skips the local Postgres container. The connection string stays in your shell, never in a file.
 
-Re-run `migrate` after every deploy that adds migrations (before or right after the deploy; additive migrations are safe in either order). CI will take over this step in v0.3. `seed_demo` is safe to re-run; changing `DEMO_PASSWORD` and re-running updates the demo logins.
+Since v0.3 the production pipeline runs `migrate` before every deploy (see **CI/CD** below), so the manual commands above are only for the first setup, `seed_demo`, and emergencies. `seed_demo` is safe to re-run; changing `DEMO_PASSWORD` and re-running updates the demo logins.
 
 ### 6. Verify
 1. `https://<your-domain>/api/health/` returns `{"status":"ok"}` (503 `db_unavailable` = check `DATABASE_URL`).
@@ -65,6 +65,19 @@ Re-run `migrate` after every deploy that adds migrations (before or right after 
 5. The site's own pages load (mock data). Login through the Next.js UI is not wired until v0.4.
 
 Preview deployments get their own `*.vercel.app` URL, which Django trusts through `VERCEL_URL`. They share the same Neon database unless you add per-preview branches (v0.3). Vercel Deployment Protection may put a login wall in front of preview URLs; that is a Vercel setting, not Django.
+
+## CI/CD (v0.3, GitHub Actions)
+
+- `.github/workflows/ci.yml` runs on every PR and push to `main`: frontend lint, TS 7 type check, build; backend ruff, missing-migration check, `check --deploy`, pytest on Postgres 17.
+- `.github/workflows/deploy-production.yml` runs when CI passes on `main`: `migrate` against Neon's direct URL, then `vercel deploy --prod`, then a `/api/health/` smoke test. `vercel.json` turns off Vercel's own Git deploys for `main`, so this pipeline is the only way production changes. Actions > Deploy production > **Run workflow** re-deploys by hand.
+
+### One-time setup (GitHub repo > Settings)
+1. **Secrets and variables > Actions > Repository secrets**:
+   - `VERCEL_TOKEN`: create at vercel.com > Account Settings > Tokens (scope: your Hobby account; set an expiry and note it).
+   - `VERCEL_PROJECT_ID`: Vercel > project > Settings > General > Project ID (`prj_...`).
+   - `VERCEL_ORG_ID`: Vercel > Account Settings > General > your ID (`team_...`). The pair also appears in `.vercel/project.json` after `vercel link`.
+2. **Environments > New environment** `production`. Under *Environment secrets* add `NEON_DIRECT_URL` = the `DATABASE_URL_UNPOOLED` value (the host without `-pooler`). Optional: *Deployment branches and tags* > Selected branches > `main`.
+3. Optional: repository variable `PRODUCTION_URL` if the site moves to a custom domain (the smoke test uses it).
 
 ## Measuring cold start and warm requests
 Run after at least 15 minutes idle (first run = cold), then again immediately (warm):

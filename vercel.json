@@ -1,4 +1,5 @@
 {
+  "git": { "deploymentEnabled": { "main": false } },
   "services": {
     "frontend": { "root": "frontend/" },
     "backend": { "root": "backend/", "entrypoint": "config.wsgi:application" }
