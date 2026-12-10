@@ -283,3 +283,43 @@ def test_search_by_name(people, client_for):
     people.student.save()
     res = client_for(people.admin).get("/api/students/", {"search": "yasm"})
     assert ids(res) == [people.student.pk]
+
+
+# ------------------------------------------------------------------------ classmates
+
+
+def test_classmates_shows_public_card_only(people, client_for, factory):
+    mate = factory.student(school_class=people.school_class)
+    mate.user.first_name, mate.user.last_name, mate.user.email = "Nour", "Adel", "n@x.com"
+    mate.user.save()
+    mate.img = "https://example.com/n.png"
+    mate.save()
+    factory.student()  # another class
+    res = client_for(people.student).get("/api/students/classmates/")
+    assert res.status_code == 200
+    assert res.json()["results"] == [
+        {"id": mate.pk, "name": "Nour", "surname": "Adel", "img": "https://example.com/n.png"}
+    ]  # no email, address, birthday, blood type, phone or parent
+
+
+def test_classmates_hides_deactivated(people, client_for, factory):
+    mate = factory.student(school_class=people.school_class)
+    mate.user.is_active = False
+    mate.user.save()
+    assert client_for(people.student).get("/api/students/classmates/").json()["count"] == 0
+
+
+@pytest.mark.parametrize("role", ["admin", "teacher", "parent"])
+def test_classmates_is_student_only(people, client_for, role):
+    res = client_for(getattr(people, role)).get("/api/students/classmates/")
+    assert res.status_code == 403
+
+
+def test_classmate_fields_follow_visibility_setting(people, client_for, factory, monkeypatch):
+    # The hook a per-school setting will plug into: allowing email exposes it, nothing else.
+    from apps.people import visibility
+
+    monkeypatch.setattr(visibility, "classmate_fields", lambda user: ("name", "email"))
+    factory.student(school_class=people.school_class)
+    [row] = client_for(people.student).get("/api/students/classmates/").json()["results"]
+    assert set(row) == {"id", "name", "email"}

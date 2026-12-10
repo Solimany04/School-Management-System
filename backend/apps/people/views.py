@@ -1,5 +1,6 @@
 from django.db.models import Count, Prefetch
 from drf_spectacular.utils import extend_schema
+from rest_framework.decorators import action
 
 from apps.academics.views import STAFF, LookupView
 from apps.accounts.models import Role
@@ -9,6 +10,7 @@ from . import services
 from .filters import StudentFilter, TeacherFilter
 from .models import Parent, Student, Teacher
 from .serializers import (
+    ClassmateSerializer,
     ParentSerializer,
     StudentDetailSerializer,
     StudentSerializer,
@@ -57,7 +59,27 @@ class StudentViewSet(PersonViewSet):
     filterset_class = StudentFilter
 
     def get_serializer_class(self):
+        if self.action == "classmates":
+            return ClassmateSerializer
         return StudentDetailSerializer if self.action == "retrieve" else StudentSerializer
+
+    def get_queryset(self):
+        if self.action == "classmates":
+            # Not for_user(): a student's normal scope is only themselves. This is the
+            # one place they see others, and only the public card (ClassmateSerializer).
+            me = self.request.user
+            return (
+                Student.objects.active()
+                .filter(school_class__students=me.pk)
+                .exclude(pk=me.pk)
+                .select_related("user")
+            )
+        return super().get_queryset()
+
+    @action(detail=False, read_roles=(Role.STUDENT,), filter_backends=[])
+    def classmates(self, request):
+        """GET /api/students/classmates/: the other students in my class (public card)."""
+        return self.list(request)
 
 
 class ParentViewSet(PersonViewSet):

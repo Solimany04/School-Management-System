@@ -9,7 +9,7 @@ from rest_framework import serializers
 from apps.academics.models import SchoolClass, Subject
 from apps.core.api import api_errors
 
-from . import services
+from . import services, visibility
 from .models import Parent, Student, Teacher
 
 
@@ -202,3 +202,24 @@ class ParentSerializer(PersonSerializer):
     class Meta:
         model = Parent
         fields = [*PersonSerializer.PERSON_FIELDS, "phone", "address", "students"]
+
+
+class ClassmateSerializer(serializers.ModelSerializer):
+    """A classmate's public card. Only the fields `visibility.classmate_fields` allows
+    are sent; `id` is always included so the UI can key rows."""
+
+    id = serializers.IntegerField(source="pk", read_only=True)
+    name = serializers.CharField(source="user.first_name", read_only=True)
+    surname = serializers.CharField(source="user.last_name", read_only=True)
+    email = serializers.EmailField(source="user.email", read_only=True)
+
+    class Meta:
+        model = Student
+        fields = ["id", *visibility.CLASSMATE_ALLOWED_FIELDS]
+        read_only_fields = fields
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        allowed = visibility.classmate_fields(request.user) if request else ()
+        return {k: v for k, v in fields.items() if k == "id" or k in allowed}
