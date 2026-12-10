@@ -1,3 +1,4 @@
+import { requireUser } from "@/lib/auth";
 import Announcements from "@/components/Announcements";
 import BigCalendarContainer from "@/components/BigCalendarContainer";
 import EventCalendar from "@/components/EventCalendar";
@@ -5,7 +6,7 @@ import { api } from "@/lib/api";
 import { notFound } from "next/navigation";
 
 const StudentPage = async () => {
-  const user = await api.auth.getCurrentUser();
+  const user = await requireUser();
   const student = await api.students.get(user.id);
 
   if (!student) {

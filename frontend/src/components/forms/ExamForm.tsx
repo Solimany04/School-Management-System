@@ -3,8 +3,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import InputField from "../InputField";
-import { examSchema, ExamSchema, ExamSchemaFormInput } from "@/lib/formValidationSchemas";
-import { api } from "@/lib/api";
+import { examSchema, ExamSchema, ExamSchemaFormInput, toExamInput } from "@/lib/formValidationSchemas";
+import { api, formatApiError } from "@/lib/api";
 import { toDateTimeLocal } from "@/lib/utils";
 import { Dispatch, SetStateAction, useState } from "react";
 import { toast } from "react-toastify";
@@ -36,15 +36,15 @@ const ExamForm = ({
     setError(null);
     try {
       if (type === "create") {
-        await api.exams.create(values);
+        await api.exams.create(toExamInput(values));
       } else {
-        await api.exams.update(data.id, values);
+        await api.exams.update(data.id, toExamInput(values));
       }
       toast(`Exam has been ${type === "create" ? "created" : "updated"}!`);
       setOpen(false);
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong!");
+      setError(formatApiError(e));
     }
   });
 

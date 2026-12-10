@@ -6,11 +6,11 @@ Live demo: https://school-tutorial-next-dashboard-ui.vercel.app (API docs at `/a
 
 A role-based school management dashboard (admin, teacher, student, parent) covering teachers, students, parents, classes, subjects, lessons, exams, assignments, results, attendance, events and announcements.
 
-The goal is a real, deployed system with a hand-written Django backend. The frontend currently runs against a typed API client backed by mock data, so the UI can be developed and demoed before the backend exists.
+The goal is a real, deployed system: a Django REST API that enforces every permission on the server (role-scoped querysets), behind a Next.js dashboard that talks to it through a typed API client.
 
 ## Stack
 
-- Frontend: Next.js 16 (App Router, Turbopack), React 19, TypeScript 7 (native compiler), Tailwind CSS 4, recharts 3, react-big-calendar, react-hook-form + zod 4. The typed API client in `frontend/src/lib/api/` still runs on mocks until v0.4.
+- Frontend: Next.js 16 (App Router, Turbopack), React 19, TypeScript 7 (native compiler), Tailwind CSS 4, recharts 3, react-big-calendar, react-hook-form + zod 4.
 - Backend: Django 6.1 + Django REST Framework, PostgreSQL 17, drf-spectacular (OpenAPI), django-filter, pytest-django, ruff.
 - Auth: Django session cookie + CSRF for the browser, JWT (simplejwt) for services.
 - Infra: Docker Compose for local dev. Vercel Services (Next.js + Django on one domain) with Neon Postgres in production. GitHub Actions for CI/CD.
@@ -53,7 +53,7 @@ Details and one-time secrets setup: [docs/deploy.md](docs/deploy.md#cicd-v03-git
 ## Repository layout
 
 ```
-frontend/   Next.js app (UI, typed API client with mocks)
+frontend/   Next.js app (UI, typed API client in src/lib/api)
 backend/    Django + DRF API (config/ = project settings, apps/ = Django apps)
 docs/       Decision log (ADRs), deploy guide
 .github/    CI, production deploy, per-PR preview workflows
@@ -62,20 +62,6 @@ vercel.json          Vercel Services config (frontend + Django backend); see doc
 ```
 
 ## Running locally
-
-### Frontend only (mocks, no backend needed)
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-Open http://localhost:3000. By default the app runs against mocks.
-
-Other scripts (run in `frontend/`): `npm run typecheck` (TypeScript 7, `tsc --noEmit`), `npm run lint`, `npm run build`, `npm start`.
-
-Requires Node.js 20.9 or newer (Next.js 16).
 
 ### Backend (Docker Compose)
 
@@ -107,7 +93,7 @@ Fill the database with a small demo school (6 grades, 12 classes, 15 teachers, 2
 docker compose exec backend python manage.py seed_demo
 ```
 
-The same logins as the frontend mocks are created (password `demo12345` locally; see below):
+One login per role is created (password `demo12345` locally; see below):
 
 | Role | Username |
 | --- | --- |
@@ -134,27 +120,29 @@ Two ways in, both under `/api/auth/` (see Swagger for the exact shapes):
 
 **Services (AI agent, future mobile): JWT.** `POST /api/auth/token/` returns `access` (10 min, contains a `role` claim) and `refresh` (1 day). `POST /api/auth/token/refresh/` rotates the refresh token and revokes the old one; `POST /api/auth/token/blacklist/` revokes one explicitly. Send `Authorization: Bearer <access>`.
 
-### Frontend talking to Django
+### Frontend
 
-With the backend running, start the frontend with mocks off. In development Next.js proxies `/api/*` to `http://localhost:8000` (override with `DJANGO_DEV_URL`), so the browser sees one origin:
+Start the backend first (above), then:
 
 ```bash
 cd frontend
-NEXT_PUBLIC_USE_MOCKS=false npm run dev
+npm ci
+npm run dev
 ```
 
-### Choosing a role
+Open http://localhost:3000 and sign in with a demo login. In development Next.js proxies `/api/*` to `http://localhost:8000` (override with `DJANGO_DEV_URL`), so the browser sees one origin and the session cookie just works.
 
-The mock session defaults to an admin. Pick another role in `frontend/.env.local` and restart the dev server (the value is inlined at build time):
+Other scripts (run in `frontend/`): `npm run typecheck` (TypeScript 7, `tsc --noEmit`), `npm run lint`, `npm run build`, `npm start`. Requires Node.js 20.9 or newer (Next.js 16).
+
+Optional `frontend/.env.local`:
 
 ```
-NEXT_PUBLIC_MOCK_ROLE=teacher   # admin | teacher | student | parent
+API_INTERNAL_URL=http://localhost:8000   # server-side API calls go straight to Django
+NEXT_PUBLIC_DEMO_PASSWORD=demo12345      # shown under the sign-in form
 ```
-
-You can also sign in at `/sign-in` with `admin1`, `teacher1`, `student1` or `parent1` and any password. The mock stores this in a `mock_user` cookie, which takes precedence over the env var.
 
 ### API client
 
-All pages, containers and forms use `src/lib/api` (in `frontend/`) only. `USE_MOCKS` defaults to true; set `NEXT_PUBLIC_USE_MOCKS=false` to call the Django API under `/api` once it exists. Mock data lives in server memory and resets on restart.
+All pages, containers and forms use `src/lib/api` (in `frontend/`) only. In the browser it calls `/api/...` on the same origin and sends the CSRF token on writes. In server components it calls the app's own origin and forwards the user's cookies, so server-rendered pages see exactly what that user is allowed to see.
 
-Known stubs: photo upload is disabled ("coming soon"), passwords are ignored by the mock, and the finance chart uses static sample data.
+Known stubs: photo upload is disabled ("coming soon") and the finance chart uses static sample data (fees arrive in v1.1).

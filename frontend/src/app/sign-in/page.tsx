@@ -79,8 +79,10 @@ const LoginPage = () => {
           Sign In
         </button>
         <p className="text-xs text-gray-400">
-          Demo (mock API): any of admin1, teacher1, student1, parent1 with any
-          password.
+          Demo logins: admin1, teacher1, student1, parent1
+          {process.env.NEXT_PUBLIC_DEMO_PASSWORD
+            ? ` (password: ${process.env.NEXT_PUBLIC_DEMO_PASSWORD})`
+            : ""}
         </p>
       </form>
     </div>

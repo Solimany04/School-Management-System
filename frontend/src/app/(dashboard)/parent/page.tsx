@@ -1,9 +1,10 @@
+import { requireUser } from "@/lib/auth";
 import Announcements from "@/components/Announcements";
 import BigCalendarContainer from "@/components/BigCalendarContainer";
 import { api } from "@/lib/api";
 
 const ParentPage = async () => {
-  const user = await api.auth.getCurrentUser();
+  const user = await requireUser();
 
   const { items: students } = await api.students.list({
     pageSize: 100,

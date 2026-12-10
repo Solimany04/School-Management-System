@@ -1,6 +1,6 @@
 import { api } from "@/lib/api";
 
-const StudentAttendanceCard = async ({ id }: { id: string }) => {
+const StudentAttendanceCard = async ({ id }: { id: number }) => {
   const percentage = await api.dashboard.studentAttendanceRate(id);
 
   return (

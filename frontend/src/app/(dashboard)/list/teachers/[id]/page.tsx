@@ -1,3 +1,4 @@
+import { requireUser } from "@/lib/auth";
 import { api } from "@/lib/api";
 import Announcements from "@/components/Announcements";
 import BigCalendarContainer from "@/components/BigCalendarContainer";
@@ -14,7 +15,7 @@ const SingleTeacherPage = async ({
   params: Promise<{ id: string }>;
 }) => {
   const { id } = await params;
-  const { role } = await api.auth.getCurrentUser();
+  const { role } = await requireUser();
 
   const teacher = await api.teachers.get(id);
 

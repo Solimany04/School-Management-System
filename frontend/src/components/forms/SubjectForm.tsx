@@ -3,8 +3,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import InputField from "../InputField";
-import { subjectSchema, SubjectSchema, SubjectSchemaFormInput } from "@/lib/formValidationSchemas";
-import { api } from "@/lib/api";
+import { subjectSchema, SubjectSchema, SubjectSchemaFormInput, toSubjectInput } from "@/lib/formValidationSchemas";
+import { api, formatApiError } from "@/lib/api";
 import { Dispatch, SetStateAction, useState } from "react";
 import { toast } from "react-toastify";
 import { useRouter } from "next/navigation";
@@ -35,15 +35,15 @@ const SubjectForm = ({
     setError(null);
     try {
       if (type === "create") {
-        await api.subjects.create(values);
+        await api.subjects.create(toSubjectInput(values));
       } else {
-        await api.subjects.update(data.id, values);
+        await api.subjects.update(data.id, toSubjectInput(values));
       }
       toast(`Subject has been ${type === "create" ? "created" : "updated"}!`);
       setOpen(false);
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong!");
+      setError(formatApiError(e));
     }
   });
 
