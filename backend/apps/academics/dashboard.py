@@ -12,11 +12,12 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import Role, User
 from apps.core.api import ALL_ROLES, RolePermission
+from apps.core.models import Weekday, week_start
 from apps.people.models import Student
 
 from .models import Attendance
 
-WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+WEEKDAY_NAMES = [day.label[:3] for day in Weekday]  # Sun..Thu
 
 
 class DashboardView(APIView):
@@ -64,22 +65,22 @@ class GenderCountsView(DashboardView):
     ),
 )
 class WeeklyAttendanceView(DashboardView):
-    """Present/absent counts for Monday..Friday of the current week, within the user's scope."""
+    """Present/absent counts per school day (Sunday..Thursday) of the current week,
+    within the user's scope."""
 
     read_roles = ALL_ROLES
 
     def get(self, request):
-        today = localdate()
-        monday = today - timedelta(days=today.weekday())
+        sunday = week_start(localdate())
         rows = (
             Attendance.objects.for_user(request.user)
-            .filter(date__range=(monday, monday + timedelta(days=4)))
+            .filter(date__range=(sunday, sunday + timedelta(days=len(Weekday) - 1)))
             .values("date")
             # n_ prefix: an annotation named "present" would shadow the model field.
             .annotate(n_present=Count("pk", filter=Q(present=True)),
                       n_absent=Count("pk", filter=Q(present=False)))
         )  # fmt: skip
-        by_day = {r["date"].weekday(): r for r in rows}
+        by_day = {(r["date"] - sunday).days: r for r in rows}
         return Response(
             [
                 {

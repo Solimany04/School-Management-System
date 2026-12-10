@@ -34,7 +34,7 @@ from apps.academics.models import (
 )
 from apps.accounts.models import User
 from apps.communication.models import Announcement, Event
-from apps.core.models import Weekday
+from apps.core.models import Weekday, school_weekday, week_start
 from apps.demo.plan import FULL, SMALL, Plan, build_plan
 from apps.people.models import Parent, Student, Teacher
 from apps.people.services import create_parent, create_student, create_teacher
@@ -249,10 +249,10 @@ class Command(BaseCommand):
             (lesson.school_class.name, lesson.day, lesson.start_time): lesson
             for lesson in Lesson.objects.select_related("school_class")
         }
-        monday = today - timedelta(days=today.weekday())
+        sunday = week_start(today)
         for w in plan.work:
             lesson = self._lesson_for(w.lesson)
-            day = monday + timedelta(weeks=w.week_offset, days=WEEKDAY_INDEX[w.lesson.day])
+            day = sunday + timedelta(weeks=w.week_offset, days=WEEKDAY_INDEX[w.lesson.day])
             at = lambda d, hour: timezone.make_aware(datetime.combine(d, time(hour)))  # noqa: E731
             if w.kind == "exam":
                 start = at(day, w.lesson.hour)
@@ -299,13 +299,13 @@ class Command(BaseCommand):
         days = [
             today - timedelta(days=n)
             for n in range(1, plan.scale.attendance_weeks * 7 + 1)
-            if (today - timedelta(days=n)).weekday() < 5
+            if school_weekday(today - timedelta(days=n)) is not None
         ]
         rows = []
         for student in Student.objects.order_by("pk"):
             rate = rng.uniform(0.82, 0.99)  # each student has their own reliability
             for d in sorted(days):
-                day_name = list(Weekday)[d.weekday()].value
+                day_name = school_weekday(d).value
                 for lesson in lessons_by_class_day.get((student.school_class_id, day_name), []):
                     rows.append(
                         Attendance(

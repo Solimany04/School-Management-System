@@ -7,6 +7,7 @@ from django.utils.timezone import localdate
 
 from apps.academics.models import Attendance
 from apps.communication.models import Announcement, Event
+from apps.core.models import week_start
 
 ROLES = ["admin", "teacher", "student", "parent"]
 
@@ -142,7 +143,7 @@ def test_gender_counts(people, client_for, factory):
 
 def test_weekly_attendance_this_week_only(people, client_for, factory):
     lesson = factory.lesson(teacher=people.teacher_profile, school_class=people.school_class)
-    monday = localdate() - timedelta(days=localdate().weekday())
+    monday = week_start(localdate()) + timedelta(days=1)  # the week starts on Sunday
     mate = factory.student(school_class=people.school_class)
     Attendance.objects.create(date=monday, present=True, student=people.student_profile,
                               lesson=lesson)  # fmt: skip
@@ -150,12 +151,12 @@ def test_weekly_attendance_this_week_only(people, client_for, factory):
     Attendance.objects.create(date=monday - timedelta(days=7), present=True,
                               student=people.student_profile, lesson=lesson)  # fmt: skip
     data = client_for(people.admin).get("/api/dashboard/weekly-attendance/").json()
-    assert [d["name"] for d in data] == ["Mon", "Tue", "Wed", "Thu", "Fri"]
-    assert data[0] == {"name": "Mon", "present": 1, "absent": 1}
-    assert all(d["present"] == d["absent"] == 0 for d in data[1:])
+    assert [d["name"] for d in data] == ["Sun", "Mon", "Tue", "Wed", "Thu"]
+    assert data[1] == {"name": "Mon", "present": 1, "absent": 1}
+    assert all(d["present"] == d["absent"] == 0 for i, d in enumerate(data) if i != 1)
     # A student only counts their own rows.
     mine = client_for(people.student).get("/api/dashboard/weekly-attendance/").json()
-    assert mine[0] == {"name": "Mon", "present": 1, "absent": 0}
+    assert mine[1] == {"name": "Mon", "present": 1, "absent": 0}
 
 
 def test_student_attendance_rate(people, client_for, factory):
