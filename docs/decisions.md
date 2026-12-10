@@ -151,6 +151,7 @@ Architecture decision records for the School Management System. Newest decisions
   - Keep data access going through querysets and services that can gain a tenant filter in one place (the role-scoped querysets planned for v0.4).
   - The demo seed should be able to create a second school.
   - Per-school settings (owner, 2026-12-10): each school's admin chooses from the dashboard what students may see about their classmates. Until tenancy exists the fixed default is name, surname and photo only (`apps/people/visibility.py`, used by `GET /api/students/classmates/`). Private fields (address, birthday, blood type, phone, parent) can never be exposed by a setting. The tenancy work moves this default into a per-school settings model.
+  - Target schools are primary and secondary (owner, 2026-12-10). A student belongs to one class and attends only that class's lessons, and results and attendance enforce it. University-style credit hours, where a student takes courses with other classes, are out of scope. Supporting them would need an enrollment model (student ↔ lesson or course) in place of the class link.
 - Scope: a portfolio demo with sample schools; commercial use is out of scope (owner, 2026-12-08).
 
 ## ADR-014: CI/CD with GitHub Actions; Actions owns all deploys
@@ -171,3 +172,25 @@ Architecture decision records for the School Management System. Newest decisions
   - The smoke test hits the production domain, so if promotion failed it would still see the previous deploy answering 200. A future `/api/health/` returning the git SHA would close that gap.
   - Preview data starts as a copy of production (demo data only, no real people). Revisit masking (`create-branch-action` supports masking rules) if real data ever lands in production.
   - Tags and GitHub releases stay manual (the owner publishes them).
+
+## ADR-015: REST API design for full CRUD (v0.4)
+
+- Date: 2026-12-10
+- Status: Accepted (owner approved the v0.4 plan, 2026-12-10)
+- Context: v0.4 exposes all 14 entities over REST and moves the frontend off mocks. Every permission has to hold on the server, and the frontend expects camelCase JSON, numeric ids and the filters/search/pagination its list pages already use. Multi-tenancy (ADR-013) is coming, so row scoping must live in one place a school filter can join later.
+- Decision:
+  - **Scoping in the model layer.** Every model's manager is a `ScopedQuerySet` with `for_user(user)` that returns only the rows that user may see (admin: all; teacher: their classes/lessons; student: own class and own rows; parent: their children's). The default is `none()`, so a new model is closed until it opts in. A base `ScopedModelViewSet` always reads through `for_user`, so a row out of scope is a 404 (its existence isn't leaked), not a 403. The tenant filter will be added in `for_user`.
+  - **Role permissions per ViewSet.** `RolePermission` reads `read_roles` and `write_roles` (default: every role reads, admin writes). Teachers can also write exams, assignments, results and attendance, but only for lessons they teach (`check_own_lesson`, plus a `can_write_object` hook for updates and deletes). Lessons and the timetable stay admin-only.
+  - **Model validation is the single source of truth.** `CleanModelSerializer` runs `full_clean()` before saving, so the v0.2 integrity rules (lesson overlap, class capacity, result has exactly one of exam/assignment, score 0–100, student in the lesson's class, unique attendance) return a 400 keyed by API field name instead of a 500 from the database. DRF's auto unique validators are off where they mishandle conditional constraints (`Result`). A `ProtectedError` on delete becomes 409 Conflict.
+  - **Explicit camelCase.** Serializers declare fields with `source=` (for example `classId = PrimaryKeyRelatedField(source="school_class")`) instead of a global camelCase renderer. The contract is visible in code and in the OpenAPI schema.
+  - **People are deactivated, not deleted.** `DELETE /api/teachers|students|parents/<id>/` sets `is_active=False` in a transaction. Inactive people drop out of lists and stop counting toward class capacity, while results and attendance history stay intact. User and profile are created and updated together in `services.py` (`transaction.atomic`; a class move locks the target class).
+  - **Read helpers for the UI.** `/api/lookups/*` gives small unpaginated option lists for form selects (scoped like everything else). `/api/dashboard/*` gives aggregates (role counts, gender counts, weekly attendance Sun–Thu). `/api/students/classmates/` gives a student a minimal card for each classmate (name, surname and photo; the allowed fields are in `apps/people/visibility.py`, per-school settings later under ADR-013).
+  - **Bulk attendance.** `POST /api/attendance/bulk/` marks a whole class for one lesson and date in one transaction, as an upsert per student (re-submitting corrects marks). Every student must be an active member of the lesson's class; one bad row rejects the batch. The dashboard's create-attendance form is a class roster built on it.
+  - **Lists**: page-number pagination (`page`, `page_size`, max 100), `search`, `ordering`, and django-filter filters named like the UI's query params (`classId`, `teacherId`, `studentId`, …).
+  - **Frontend**: one typed client (`frontend/src/lib/api`). In the browser it calls same-origin `/api` with the CSRF token. In server components it forwards the visitor's cookies, so a server-rendered page sees exactly what that user may see. `src/proxy.ts` sends visitors without a session to `/sign-in` (UX only; the API is the guard). The mocks were removed (owner's choice) and local dev runs against Django.
+- Deployment-change flags (roadmap): none.
+- Consequences:
+  - 332 backend tests, including a read/write matrix per role for every endpoint.
+  - A forgotten `for_user` override fails closed (empty lists), not open.
+  - Explicit serializer fields mean more code per entity, but renaming a model field can't silently change the API.
+  - Deactivated usernames stay taken. Reactivation is a later admin feature.
