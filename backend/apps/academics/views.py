@@ -1,4 +1,4 @@
-from django.db.models import Count
+from django.db.models import Count, Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics
 
@@ -72,5 +72,7 @@ class SubjectLookupView(LookupView):
 
 @extend_schema(tags=["lookups"])
 class SchoolClassLookupView(LookupView):
-    queryset = SchoolClass.objects.annotate(student_count=Count("students"))
+    queryset = SchoolClass.objects.annotate(
+        student_count=Count("students", filter=Q(students__user__is_active=True))
+    )
     serializer_class = SchoolClassLookupSerializer

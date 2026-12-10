@@ -1,17 +1,58 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import Q
 
 from apps.accounts.models import Role
 from apps.core.models import Sex, TimeStampedModel
 from apps.core.querysets import ScopedQuerySet
 
 
-class TeacherQuerySet(ScopedQuerySet):
+class ProfileQuerySet(ScopedQuerySet):
+    def active(self):
+        # "Deleting" a person deactivates their User (ADR-011); they vanish from the API.
+        return self.filter(user__is_active=True)
+
+
+class TeacherQuerySet(ProfileQuerySet):
     def for_user(self, user):
         if user.role in (Role.ADMIN, Role.TEACHER):
-            return self
-        return self.none()  # students/parents: widened in the people PR
+            return self.active()  # colleagues can see each other
+        return self.none()
+
+
+def _taught_by(user, prefix=""):
+    """Q for rows in a class this teacher teaches a lesson in or supervises."""
+    return Q(**{f"{prefix}school_class__lessons__teacher": user.pk}) | Q(
+        **{f"{prefix}school_class__supervisor": user.pk}
+    )
+
+
+class StudentQuerySet(ProfileQuerySet):
+    def for_user(self, user):
+        qs = self.active()
+        if user.role == Role.ADMIN:
+            return qs
+        if user.role == Role.TEACHER:
+            # distinct(): a class with 3 of the teacher's lessons would list a student 3 times.
+            return qs.filter(_taught_by(user)).distinct()
+        if user.role == Role.STUDENT:
+            return qs.filter(pk=user.pk)
+        if user.role == Role.PARENT:
+            return qs.filter(parent=user.pk)
+        return self.none()
+
+
+class ParentQuerySet(ProfileQuerySet):
+    def for_user(self, user):
+        qs = self.active()
+        if user.role == Role.ADMIN:
+            return qs
+        if user.role == Role.TEACHER:
+            return qs.filter(_taught_by(user, prefix="students__")).distinct()
+        if user.role == Role.PARENT:
+            return qs.filter(pk=user.pk)
+        return self.none()
 
 
 class Profile(TimeStampedModel):
@@ -58,6 +99,8 @@ class Parent(Profile):
     ROLE = Role.PARENT
     phone = models.CharField(max_length=20, unique=True)
 
+    objects = ParentQuerySet.as_manager()
+
     class Meta:
         ordering = ["user__last_name", "user__first_name"]
 
@@ -80,6 +123,8 @@ class Student(Profile, PersonDetails):
         "academics.SchoolClass", on_delete=models.PROTECT, related_name="students"
     )
 
+    objects = StudentQuerySet.as_manager()
+
     class Meta:
         ordering = ["user__last_name", "user__first_name"]
 
@@ -92,6 +137,7 @@ class Student(Profile, PersonDetails):
         super().clean()
         if self.school_class_id:
             # Count the other students; exclude self so re-saving a member is fine.
-            taken = self.school_class.students.exclude(pk=self.pk).count()
+            # Deactivated students do not hold a seat.
+            taken = self.school_class.students.active().exclude(pk=self.pk).count()
             if taken >= self.school_class.capacity:
                 raise ValidationError({"school_class": "This class is full."})
