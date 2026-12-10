@@ -57,7 +57,7 @@ Integrity rules (ADR-011): `Result` has exactly one of exam/assignment; attendan
 - **v0.2** Backend foundation: Docker Compose, custom User, hybrid auth, models + migrations, seed command (demo data + one account per role), OpenAPI docs; Django on Vercel Services + Neon.
 - **v0.3** CI/CD: lint, type check, backend tests, deploy on push to `main`, preview per PR with its own Neon branch, migrations as a deploy step.
 - **v0.4** Full CRUD for every entity: serializers, validation, filtering/search/pagination matching the UI, role-scoped permissions, tests; frontend wired to the real API.
-- **v1.0** MVP: production settings, demo logins, README with architecture diagram + ERD + live link.
+- **v1.0** MVP: production settings, demo logins, README with architecture diagram + ERD + live link. Shipped: JSON API errors, 8 hour sessions, security headers, N+1 query guards, one-click demo logins and a nightly demo reset (ADR-016).
 - **v1.1** Attendance taking: a teacher's lessons of the day and reminders, on top of the class attendance sheet from v0.4; fees/payments (powers the finance chart), audit log.
 - **v1.2** Notifications: Queues + Cron; realtime via WebSockets/SSE with auto-reconnect; in-app/email for announcements, results, absences.
 - **v1.3** Reports: PDF report cards, CSV bulk import of students, CSV/Excel export; shadcn/ui + dark mode.

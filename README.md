@@ -2,7 +2,18 @@
 
 [![CI](https://github.com/Solimany04/School-Management-System/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Solimany04/School-Management-System/actions/workflows/ci.yml) [![Deploy production](https://github.com/Solimany04/School-Management-System/actions/workflows/deploy-production.yml/badge.svg)](https://github.com/Solimany04/School-Management-System/actions/workflows/deploy-production.yml)
 
-Live demo: https://school-tutorial-next-dashboard-ui.vercel.app (API docs at `/api/docs/`)
+**Live demo: https://school-tutorial-next-dashboard-ui.vercel.app** (API docs at [`/api/docs/`](https://school-tutorial-next-dashboard-ui.vercel.app/api/docs/))
+
+Pick a role on the sign-in page to log in with one click, or use these logins (the password is shown on the sign-in page):
+
+| Role | Username | Sees |
+| --- | --- | --- |
+| Admin | `admin1` | everything; can create, edit and delete every record |
+| Teacher | `teacher1` | their classes and lessons; marks attendance, enters results |
+| Student | `student1` | their own timetable, results and attendance |
+| Parent | `parent1` | their children's timetable, results and attendance |
+
+Change anything you like: the demo database is wiped and reseeded every night.
 
 A role-based school management dashboard (admin, teacher, student, parent) covering teachers, students, parents, classes, subjects, lessons, exams, assignments, results, attendance, events and announcements.
 
@@ -18,6 +29,62 @@ The goal is a real, deployed system: a Django REST API that enforces every permi
 
 See [docs/roadmap.md](docs/roadmap.md) for the roadmap and architecture and [docs/decisions.md](docs/decisions.md) for the decision log (ADRs).
 
+## Architecture
+
+One Vercel project serves both apps on one domain, so the browser only ever talks to one origin and the Django session cookie works without any cross-site setup. GitHub Actions owns every deploy.
+
+```mermaid
+flowchart LR
+  user([Browser<br/>admin / teacher / student / parent])
+
+  subgraph vercel["Vercel project (Hobby, Services)"]
+    router{{"vercel.json routing<br/>/api/* -> backend<br/>/* -> frontend"}}
+    subgraph fe["frontend/ : Next.js 16"]
+      proxy["proxy.ts<br/>no session -> /sign-in (UX only)"]
+      rsc["Server components<br/>forward the visitor's cookies"]
+      client["Typed API client<br/>src/lib/api"]
+    end
+    subgraph be["backend/ : Django + DRF (WSGI)"]
+      auth["Auth: session cookie + CSRF,<br/>JWT for services"]
+      views["ScopedModelViewSet<br/>RolePermission"]
+      qs["QuerySet.for_user(user)<br/>row scoping"]
+      models["Models + full_clean()<br/>DB constraints"]
+    end
+  end
+
+  neon[("Neon Postgres<br/>pooled URL at runtime")]
+
+  subgraph gh["GitHub Actions"]
+    ci["CI: lint, tsc 7, build,<br/>ruff, pytest on Postgres"]
+    prod["Deploy: migrate -><br/>vercel deploy --prod -> smoke test"]
+    prev["Preview: Neon branch per PR"]
+    reset["Nightly demo reset"]
+  end
+
+  user -->|HTTPS, one origin| router
+  router --> fe
+  router --> be
+  rsc --> client
+  client -->|/api + cookies| router
+  auth --> views --> qs --> models --> neon
+  ci -->|green on main| prod
+  prod -->|direct URL: migrate| neon
+  prod -->|deploy| vercel
+  prev -->|branch preview/pr-n| neon
+  reset -->|seed_demo --wipe| neon
+```
+
+## Backend highlights
+
+- **Permissions on the server, per row.** Every model's `QuerySet.for_user(user)` returns only the rows that user may see; one base ViewSet applies it to every endpoint, so a record out of scope is a 404, not a 403 that leaks its existence. Frontend route guards are UX only.
+- **Integrity in the database, not just forms.** Check and conditional unique constraints: a result has exactly one of exam or assignment, one result per student per exam, one attendance row per student, lesson and date, positive class capacity. Model validation (`full_clean()`) runs before every save, so a rule violation is a 400 keyed by field, never a 500.
+- **Atomic writes.** A user and their profile are created in one transaction; bulk attendance for a whole class is one upsert in one transaction.
+- **No N+1 queries.** Every list endpoint has a test that fetches it with one batch of data and then three, and fails if the query count grows (all four roles).
+- **Tests and CI/CD.** 390+ pytest tests on real Postgres, including permission tests per role for every endpoint. Migrations run as a deploy step before the new code ships, never on a cold start. Each pull request gets its own Neon database branch and preview deploy.
+- **Production settings.** Secure, httpOnly, SameSite cookies, HSTS, 8 hour sessions, JSON-only API with JSON 404/500, throttled login, `check --deploy` clean in CI, security headers on every page.
+
+Decisions and trade-offs are recorded in [docs/decisions.md](docs/decisions.md).
+
 ## Origin and credit
 
 This project started from the UI tutorial by **Lama Dev**:
@@ -29,7 +96,76 @@ The tutorial repositories have no license file, so no license is granted here fo
 
 ## Data model
 
-Django apps under `backend/apps/` (an ERD comes in v1.0; design notes in ADR-011):
+```mermaid
+erDiagram
+  USER ||--o| TEACHER : "profile"
+  USER ||--o| STUDENT : "profile"
+  USER ||--o| PARENT : "profile"
+  PARENT ||--|{ STUDENT : "has children"
+  GRADE ||--o{ SCHOOL_CLASS : "groups"
+  SCHOOL_CLASS ||--o{ STUDENT : "enrols (one class each)"
+  TEACHER |o--o{ SCHOOL_CLASS : "supervises"
+  TEACHER }o--o{ SUBJECT : "can teach"
+  SUBJECT ||--o{ LESSON : ""
+  SCHOOL_CLASS ||--o{ LESSON : "timetable"
+  TEACHER ||--o{ LESSON : "teaches"
+  LESSON ||--o{ EXAM : ""
+  LESSON ||--o{ ASSIGNMENT : ""
+  EXAM |o--o{ RESULT : ""
+  ASSIGNMENT |o--o{ RESULT : ""
+  STUDENT ||--o{ RESULT : ""
+  STUDENT ||--o{ ATTENDANCE : ""
+  LESSON ||--o{ ATTENDANCE : ""
+  SCHOOL_CLASS |o--o{ EVENT : "null = whole school"
+  SCHOOL_CLASS |o--o{ ANNOUNCEMENT : "null = whole school"
+
+  USER {
+    int id PK
+    string username UK
+    string email "UNIQUE if set"
+    string role "admin|teacher|student|parent"
+    bool is_active "people are deactivated, not deleted"
+  }
+  STUDENT {
+    int user_id PK, FK
+    int parent_id FK
+    int school_class_id FK
+    string sex
+    date birthday
+  }
+  SCHOOL_CLASS {
+    int id PK
+    string name UK
+    int capacity "CHECK > 0, enforced on enrol"
+    int grade_id FK
+    int supervisor_id FK
+  }
+  LESSON {
+    int id PK
+    string day "Sun..Thu"
+    time start_time
+    time end_time "CHECK > start, no overlap per class/teacher"
+    int subject_id FK
+    int school_class_id FK
+    int teacher_id FK
+  }
+  RESULT {
+    int id PK
+    int score "0..100"
+    int exam_id FK "exactly one of"
+    int assignment_id FK "exam / assignment"
+    int student_id FK "UNIQUE per exam / per assignment"
+  }
+  ATTENDANCE {
+    int id PK
+    date date
+    bool present
+    int student_id FK
+    int lesson_id FK "UNIQUE(student, lesson, date)"
+  }
+```
+
+Django apps under `backend/apps/` (design notes in ADR-011):
 
 - `core`: `TimeStampedModel` (created/updated timestamps), `Sex` and `Weekday` enums.
 - `accounts`: `User` (custom, with a `role`).
@@ -58,6 +194,7 @@ pull request ─► CI: lint, TS 7 types, build │ ruff, missing-migration chec
              └► Preview: Neon branch preview/pr-<n> (copy of prod) ─► migrate ─► vercel deploy ─► link on PR
                 (branch deleted when the PR closes)
 push to main ─► CI ─passes─► migrate Neon (production) ─► vercel deploy --prod ─► /api/health/ smoke test
+every night  ─► demo reset: seed_demo --wipe on production (visitor changes never last)
 ```
 
 Details and one-time secrets setup: [docs/deploy.md](docs/deploy.md#cicd-v03-github-actions). Decision: ADR-014.
@@ -68,7 +205,7 @@ Details and one-time secrets setup: [docs/deploy.md](docs/deploy.md#cicd-v03-git
 frontend/   Next.js app (UI, typed API client in src/lib/api)
 backend/    Django + DRF API (config/ = project settings, apps/ = Django apps)
 docs/       Decision log (ADRs), deploy guide
-.github/    CI, production deploy, per-PR preview workflows
+.github/    CI, production deploy, per-PR preview, nightly demo reset workflows
 docker-compose.yml   Local Postgres + Django
 vercel.json          Vercel Services config (frontend + Django backend); see docs/deploy.md
 ```
@@ -117,6 +254,7 @@ One login per role is created (password `demo12345` locally; see below):
 - Safe to run again: it only adds what is missing. Data is deterministic (random seed 42) and dates are relative to today.
 - `DEMO_PASSWORD` sets the password of every demo user. Without it the default `demo12345` is used only when `DEBUG=True`; otherwise the command refuses to run.
 - `--reset` deletes the demo rows (by their known usernames and names; your own data is left alone) and recreates them. It needs `DEBUG=True` or `--yes-really`, so it cannot hit a deployed database by accident.
+- `--wipe` deletes **all** school data and every account except non-demo superusers, then reseeds. Meant for the public demo database only (the nightly demo reset uses it); same `DEBUG=True` / `--yes-really` guard.
 - `--small` creates a tiny dataset (used by the tests).
 
 ### Authentication
@@ -150,7 +288,7 @@ Optional `frontend/.env.local`:
 
 ```
 API_INTERNAL_URL=http://localhost:8000   # server-side API calls go straight to Django
-NEXT_PUBLIC_DEMO_PASSWORD=demo12345      # shown under the sign-in form
+NEXT_PUBLIC_DEMO_PASSWORD=demo12345      # shown under the sign-in form; enables the one-click role buttons
 ```
 
 ### API client
