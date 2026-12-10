@@ -194,3 +194,22 @@ Architecture decision records for the School Management System. Newest decisions
   - A forgotten `for_user` override fails closed (empty lists), not open.
   - Explicit serializer fields mean more code per entity, but renaming a model field can't silently change the API.
   - Deactivated usernames stay taken. Reactivation is a later admin feature.
+
+## ADR-016: v1.0 production readiness and a self-healing public demo
+
+- Date: 2026-12-10
+- Status: Accepted (owner approved the v1.0 plan and chose the nightly reset, 2026-12-10)
+- Context: v1.0 is the first version shown to interviewers. Most production settings (HSTS, secure cookies, `check --deploy` in CI, WhiteNoise, pooled DB) landed in v0.2 and v0.3. What was left: HTML error pages and the browsable API leaking into a JSON API, two-week sessions, no guard against N+1 queries, and a public demo whose logins can delete everything.
+- Decision:
+  - **JSON everywhere under `/api/`.** `handler404` / `handler500` answer `{"detail": ...}` like DRF does; the Django admin keeps its HTML pages. The browsable API renderer is DEBUG only.
+  - **Sessions last one school day** (`SESSION_COOKIE_AGE` = 8 hours, overridable), because school computers are shared.
+  - **One version number.** `config.__version__` feeds the OpenAPI docs and `/api/health/`, so a deploy can be checked against the release it was meant to ship (narrows the gap noted in ADR-014).
+  - **Security headers on Next.js pages**: `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` that denies camera, microphone and location; no `X-Powered-By`. A Content-Security-Policy is left for later: inline styles from the chart and calendar libraries would need nonces or `unsafe-inline`.
+  - **N+1 guards as tests.** For every list and dashboard endpoint and every role, the test counts queries with one batch of data, adds two more, and asserts the count is unchanged (`django_assert_num_queries`). It does not hard-code numbers, so new fields don't break it; only a per-row query does.
+  - **Self-healing demo.** `seed_demo --wipe` deletes all school data and every account except non-demo superusers, then reseeds in one transaction. `demo-reset.yml` runs it against production every night (01:00 UTC) and on demand, in the same concurrency group as the production deploy so it never overlaps a migration. Chosen over read-only demo accounts (interviewers couldn't try CRUD) and no protection.
+  - **Demo UX**: one-click role logins on the sign-in page, a "Sample data" label on the finance chart until fees exist (v1.1), a 404 page and a dashboard error boundary.
+- Deployment-change flags (roadmap): none. Scheduled Actions are free for a public repo; the reset is a few seconds of Neon compute per night.
+- Consequences:
+  - Anything a visitor does lasts at most a day. The production database must only ever hold demo data; once real schools arrive (ADR-013), the reset moves to a separate demo deployment.
+  - GitHub pauses scheduled workflows after 60 days without commits; it has to be re-enabled from the Actions tab.
+  - `admin1` is a Django superuser, so a visitor can open `/api/admin/` and change any account there, including the owner's. The nightly wipe repairs demo accounts but not a changed owner account. Open question for v1.1: make the demo admin a non-superuser.
