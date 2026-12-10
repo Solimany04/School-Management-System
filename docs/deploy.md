@@ -30,7 +30,7 @@ One Vercel project, two services (see ADR-009 and ADR-012): the Next.js `fronten
 | `CSRF_TRUSTED_ORIGINS` | only for a custom domain: `https://school.example.com` | same |
 | `SECURE_HSTS_SECONDS` | optional; default 3600. Raise (e.g. 31536000) when the domain is final | HSTS |
 
-Leave `NEXT_PUBLIC_USE_MOCKS` **unset**. It defaults to mocks on (`frontend/src/lib/api/client.ts`), and the frontend is not wired to the real API until v0.4, so the live site keeps showing mock data. The backend is reachable and testable directly at `/api/...`.
+Optional frontend variable: `NEXT_PUBLIC_DEMO_PASSWORD` (the demo password shown under the sign-in form; set it to the same value as `DEMO_PASSWORD` for a public demo). Since v0.4 the frontend talks only to the real API; there are no mocks.
 
 ### 4. First deploy
 Push the branch / merge to `main` (or use the dashboard Deploy button). Vercel builds both services; for Django it detects `backend/manage.py`, installs `requirements.txt`, and runs `collectstatic` automatically. There is no migration step in the build (on purpose).
@@ -62,7 +62,7 @@ Since v0.3 the production pipeline runs `migrate` before every deploy (see **CI/
 2. `https://<your-domain>/api/docs/` shows Swagger UI.
 3. `https://<your-domain>/api/admin/login/` renders with CSS (checks static files under `/api/static/`).
 4. Log in as `admin1` (Django admin at `/api/admin/`, or Swagger: `GET /api/auth/csrf/`, then `POST /api/auth/login/` with the `X-CSRFToken` header). Then `GET /api/auth/me/` returns role `admin`.
-5. The site's own pages load (mock data). Login through the Next.js UI is not wired until v0.4.
+5. Sign in at `/sign-in` as `admin1`; the dashboard shows the seeded school.
 
 Preview deployments get their own `*.vercel.app` URL, which Django trusts through `VERCEL_URL`. They share the same Neon database unless you add per-preview branches (v0.3). Vercel Deployment Protection may put a login wall in front of preview URLs; that is a Vercel setting, not Django.
 
