@@ -16,7 +16,7 @@ The goal is a real, deployed system with a hand-written Django backend. The fron
 - Infra: Docker Compose for local dev. Vercel Services (Next.js + Django on one domain) with Neon Postgres in production. GitHub Actions for CI/CD.
 - Planned: shadcn/ui and dark mode (v1.3).
 
-See [CLAUDE.md](CLAUDE.md) for the full roadmap and [docs/decisions.md](docs/decisions.md) for the decision log (ADRs).
+See [docs/roadmap.md](docs/roadmap.md) for the roadmap and architecture and [docs/decisions.md](docs/decisions.md) for the decision log (ADRs).
 
 ## Origin and credit
 
