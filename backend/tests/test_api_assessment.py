@@ -295,3 +295,63 @@ def test_lesson_lookup_is_alphabetical_then_timetable_order(people, client_for, 
         ("Math", "MONDAY", "09:00"),
     ]
     assert rows[0]["classId"] == people.school_class.pk
+
+
+# ------------------------------------------------------------------ bulk attendance
+
+BULK = "/api/attendance/bulk/"
+
+
+def bulk_body(lesson, *marks, day="2026-12-06"):
+    return {
+        "lessonId": lesson.pk,
+        "date": day,
+        "records": [{"studentId": s.pk, "present": p} for s, p in marks],
+    }
+
+
+def test_teacher_marks_whole_class_and_can_correct(people, client_for, mine, factory):
+    other = factory.student(school_class=people.school_class)
+    client = client_for(people.teacher)
+    body = bulk_body(mine["lesson"], (people.student_profile, True), (other, False))
+    res = client.post(BULK, body, format="json")
+    assert res.status_code == 201, res.json()
+    assert {(r["studentId"], r["present"]) for r in res.json()} == {
+        (people.student_profile.pk, True),
+        (other.pk, False),
+    }
+    # Re-submitting updates the same rows instead of failing on the unique constraint.
+    body["records"][1]["present"] = True
+    assert client.post(BULK, body, format="json").status_code == 201
+    rows = Attendance.objects.filter(lesson=mine["lesson"])
+    assert rows.count() == 2 and all(r.present for r in rows)
+
+
+@pytest.mark.parametrize("role", ["student", "parent"])
+def test_bulk_attendance_is_staff_only(people, client_for, mine, role):
+    body = bulk_body(mine["lesson"], (people.student_profile, True))
+    assert client_for(getattr(people, role)).post(BULK, body, format="json").status_code == 403
+
+
+def test_bulk_attendance_teacher_cannot_use_other_lesson(people, client_for, theirs, factory):
+    student = factory.student(school_class=theirs["lesson"].school_class)
+    body = bulk_body(theirs["lesson"], (student, True))
+    res = client_for(people.teacher).post(BULK, body, format="json")
+    assert res.status_code == 400 and "lessonId" in res.json()
+    assert not Attendance.objects.exists()
+
+
+def test_bulk_attendance_rejects_whole_batch_on_bad_student(people, client_for, mine, factory):
+    outsider = factory.student()  # another class
+    body = bulk_body(mine["lesson"], (people.student_profile, True), (outsider, True))
+    res = client_for(people.admin).post(BULK, body, format="json")
+    assert res.status_code == 400 and str(outsider.pk) in str(res.json()["records"])
+    assert not Attendance.objects.exists()  # nothing half-saved
+
+
+def test_bulk_attendance_rejects_duplicates_and_empty(people, client_for, mine):
+    client = client_for(people.admin)
+    s = people.student_profile
+    dup = bulk_body(mine["lesson"], (s, True), (s, False))
+    assert client.post(BULK, dup, format="json").status_code == 400
+    assert client.post(BULK, bulk_body(mine["lesson"]), format="json").status_code == 400
