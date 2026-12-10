@@ -5,6 +5,8 @@ from pathlib import Path
 
 import environ
 
+from config import __version__
+
 BASE_DIR = Path(__file__).resolve().parent.parent  # the backend/ folder
 
 # django-environ: `env("NAME", default=...)` reads an environment variable and
@@ -155,6 +157,9 @@ LOGGING = {
 }
 
 # --- Cookies / security -----------------------------------------------------
+# A school-day session: the cookie expires 8 hours after login (Django's default is 2 weeks).
+# A shared classroom computer should not stay logged in for days.
+SESSION_COOKIE_AGE = env.int("SESSION_COOKIE_AGE", default=8 * 60 * 60)
 SESSION_COOKIE_HTTPONLY = True  # JavaScript cannot read the session cookie
 SESSION_COOKIE_SAMESITE = "Lax"  # not sent on cross-site POSTs
 CSRF_COOKIE_SAMESITE = "Lax"
@@ -189,6 +194,13 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.StandardPagination",  # page + page_size
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # JSON only in production. DRF's browsable HTML API is a dev convenience; Swagger at
+    # /api/docs/ is the public documentation.
+    "DEFAULT_RENDERER_CLASSES": (
+        ["rest_framework.renderers.JSONRenderer", "rest_framework.renderers.BrowsableAPIRenderer"]
+        if DEBUG
+        else ["rest_framework.renderers.JSONRenderer"]
+    ),
 }
 
 SIMPLE_JWT = {
@@ -202,7 +214,7 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "School Management System API",
     "DESCRIPTION": "REST API for the School Management System.",
-    "VERSION": "0.4.0",
+    "VERSION": __version__,
     "SERVE_INCLUDE_SCHEMA": False,  # don't list the schema endpoint inside itself
     # Document both auth schemes: the session cookie and the JWT bearer header.
     "SECURITY": [{"cookieAuth": []}, {"jwtAuth": []}],

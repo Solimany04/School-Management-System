@@ -36,3 +36,8 @@ urlpatterns = [
         ),
     ),
 ]
+
+# Django's own 404/500 pages are HTML. API clients expect JSON, so under /api/ we answer in the
+# same {"detail": ...} shape DRF uses. Only active when DEBUG=False (production, tests).
+handler404 = "apps.core.views.not_found"
+handler500 = "apps.core.views.server_error"
