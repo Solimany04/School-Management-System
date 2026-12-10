@@ -16,6 +16,16 @@ const loginSchema = z.object({
 
 type LoginSchema = z.infer<typeof loginSchema>;
 
+// One-click demo logins. The password is public on purpose (it is printed on this page) and
+// the demo database is wiped and reseeded every night, so visitors can't break it for long.
+const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD;
+const DEMO_LOGINS = [
+  { role: "Admin", username: "admin1" },
+  { role: "Teacher", username: "teacher1" },
+  { role: "Student", username: "student1" },
+  { role: "Parent", username: "parent1" },
+] as const;
+
 const LoginPage = () => {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +36,9 @@ const LoginPage = () => {
     formState: { errors, isSubmitting },
   } = useForm<LoginSchema>({ resolver: zodResolver(loginSchema) });
 
-  const onSubmit = handleSubmit(async ({ username, password }) => {
+  const [demoBusy, setDemoBusy] = useState(false);
+
+  const signIn = async (username: string, password: string) => {
     setError(null);
     const result = await api.auth.login(username, password);
     if (!result.ok) {
@@ -35,7 +47,21 @@ const LoginPage = () => {
     }
     router.push(`/${result.user.role}`);
     router.refresh();
-  });
+  };
+
+  const onSubmit = handleSubmit(({ username, password }) =>
+    signIn(username, password),
+  );
+
+  const tryDemo = async (username: string) => {
+    if (!DEMO_PASSWORD || demoBusy) return;
+    setDemoBusy(true);
+    try {
+      await signIn(username, DEMO_PASSWORD);
+    } finally {
+      setDemoBusy(false);
+    }
+  };
 
   return (
     <div className="h-screen flex items-center justify-center bg-AbduhSkyLight">
@@ -78,12 +104,34 @@ const LoginPage = () => {
         >
           Sign In
         </button>
-        <p className="text-xs text-gray-400">
-          Demo logins: admin1, teacher1, student1, parent1
-          {process.env.NEXT_PUBLIC_DEMO_PASSWORD
-            ? ` (password: ${process.env.NEXT_PUBLIC_DEMO_PASSWORD})`
-            : ""}
-        </p>
+        {DEMO_PASSWORD ? (
+          <div className="flex flex-col gap-2 mt-2">
+            <p className="text-xs text-gray-400">
+              Or try the demo as (data resets every night):
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {DEMO_LOGINS.map(({ role, username }) => (
+                <button
+                  key={username}
+                  type="button"
+                  onClick={() => tryDemo(username)}
+                  disabled={isSubmitting || demoBusy}
+                  className="text-xs rounded-md p-2 ring-1 ring-blue-300 text-blue-600 hover:bg-blue-50 disabled:opacity-50"
+                >
+                  {role}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-gray-400">
+              Demo logins: admin1, teacher1, student1, parent1 (password:{" "}
+              {DEMO_PASSWORD})
+            </p>
+          </div>
+        ) : (
+          <p className="text-xs text-gray-400">
+            Demo logins: admin1, teacher1, student1, parent1
+          </p>
+        )}
       </form>
     </div>
   );

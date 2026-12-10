@@ -81,7 +81,13 @@ const FinanceChart = () => {
     <div className="bg-white rounded-xl w-full h-full p-4">
       {/* Title */}
       <div className=" flex justify-between items-center">
-        <h1 className="text-lg font-semibold">Finance</h1>
+        <h1 className="text-lg font-semibold flex items-center gap-2">
+          Finance
+          {/* Fees and payments arrive in v1.1; until then this chart is not real data. */}
+          <span className="text-[10px] font-normal uppercase tracking-wide bg-gray-100 text-gray-500 rounded px-2 py-0.5">
+            Sample data
+          </span>
+        </h1>
         <Image src="/moreDark.png" alt="" width={20} height={20} />
       </div>
 <ResponsiveContainer width="100%" height="90%">
