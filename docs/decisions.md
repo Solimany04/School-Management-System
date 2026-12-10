@@ -150,3 +150,22 @@ Architecture decision records for the School Management System. Newest decisions
   - Keep data access going through querysets and services that can gain a tenant filter in one place (the role-scoped querysets planned for v0.4).
   - The demo seed should be able to create a second school.
 - Scope: a portfolio demo with sample schools; commercial use is out of scope (owner, 2026-12-08).
+
+## ADR-014: CI/CD with GitHub Actions; Actions owns all deploys
+
+- Date: 2026-12-10
+- Status: Accepted (owner chose "GitHub Actions deploys" over keeping Vercel's Git integration, 2026-12-09)
+- Context: Through v0.2 Vercel's Git integration deployed every push without running tests, and migrations were a manual step that was easy to forget. CLAUDE.md v0.3 asks for lint, type check and tests in CI, deploys on push to `main`, a preview per PR with its own Neon branch, and migrations as a controlled deploy step.
+- Decision:
+  - **CI** (`ci.yml`, every PR and push to `main`): the frontend job runs `npm ci`, ESLint, TS 7 `tsc --noEmit` and `next build`. The backend job runs ruff (lint + format check), `makemigrations --check`, `check --deploy --fail-level WARNING` with `DEBUG=False`, and pytest against a Postgres 17 service container (our integrity rules are Postgres constraints, so not SQLite). `security.W021` (HSTS preload) is silenced in settings because preload needs a domain we own.
+  - **Production** (`deploy-production.yml`): triggered by `workflow_run` when CI succeeds on a push to `main`, and it checks out `workflow_run.head_sha` (the exact commit CI tested). Order: `migrate` against Neon's direct URL, then `vercel deploy --prod`, then a `/api/health/` smoke test. Migrations follow expand/contract: additive first, destructive changes only in a later release, so the old code tolerates the new schema during the gap. `concurrency` queues deploys and never cancels one mid-migration. `NEON_DIRECT_URL` is a secret of the GitHub environment `production`, readable only by jobs that declare it.
+  - **Previews** (`preview.yml`): for each same-repo PR, `neondatabase/create-branch-action` creates or reuses the branch `preview/pr-<n>` from production (copy-on-write, expires after 14 days as a safety net). It migrates the branch, then runs `vercel deploy --env DATABASE_URL=<branch pooled URL> --env DB_POOLER=True` and upserts a PR comment with the link. When the PR closes, the branch is deleted. Fork PRs are skipped because they get no secrets.
+  - `vercel.json` has `git.deploymentEnabled: false`, so Vercel never deploys by itself.
+  - Remote build (`vercel deploy`, not `vercel build` + `--prebuilt`): prebuilt output for Services (Beta) with a Python service is undocumented, and the remote build is the one already proven in v0.2.
+- Deployment-change flags (CLAUDE.md): none. GitHub Actions is free for this public repo, and Neon free allows 10 branches per project, with idle computes suspended.
+- Consequences:
+  - Production changes only when CI is green. A missing secret fails the run before anything ships (seen on the first run: an empty `NEON_DIRECT_URL` stopped migrate and production stayed on the last good deploy).
+  - Every deploy builds twice: once in CI (`next build`) and once on Vercel. That's acceptable for the minutes involved.
+  - The smoke test hits the production domain, so if promotion failed it would still see the previous deploy answering 200. A future `/api/health/` returning the git SHA would close that gap.
+  - Preview data starts as a copy of production (demo data only, no real people). Revisit masking (`create-branch-action` supports masking rules) if real data ever lands in production.
+  - Tags and GitHub releases stay manual (the owner publishes them).
