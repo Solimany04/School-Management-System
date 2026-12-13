@@ -2,8 +2,8 @@ from django.db import models
 from django.db.models import F, Q
 
 from apps.accounts.models import Role
-from apps.core.models import TimeStampedModel
 from apps.core.querysets import ScopedQuerySet
+from apps.tenancy.models import TenantModel
 
 
 class ClassNoticeQuerySet(ScopedQuerySet):
@@ -25,7 +25,7 @@ class ClassNoticeQuerySet(ScopedQuerySet):
         return self.filter(school_wide | mine).distinct()
 
 
-class Event(TimeStampedModel):
+class Event(TenantModel):
     title = models.CharField(max_length=200)
     description = models.TextField()
     start_time = models.DateTimeField()
@@ -53,7 +53,7 @@ class Event(TimeStampedModel):
         return self.title
 
 
-class Announcement(TimeStampedModel):
+class Announcement(TenantModel):
     title = models.CharField(max_length=200)
     description = models.TextField()
     date = models.DateTimeField()

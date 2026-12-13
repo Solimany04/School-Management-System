@@ -3,8 +3,9 @@ from django.db import models
 from django.db.models import F, Q
 
 from apps.accounts.models import Role
-from apps.core.models import TimeStampedModel, Weekday
+from apps.core.models import Weekday
 from apps.core.querysets import ScopedQuerySet
+from apps.tenancy.models import TenantModel
 
 
 class SharedQuerySet(ScopedQuerySet):
@@ -93,33 +94,44 @@ class SchoolClassQuerySet(ScopedQuerySet):
         return self.none()
 
 
-class Grade(TimeStampedModel):
-    level = models.PositiveSmallIntegerField(unique=True)
+class Grade(TenantModel):
+    level = models.PositiveSmallIntegerField()
 
     objects = SharedQuerySet.as_manager()
 
     class Meta:
         ordering = ["level"]
+        # Unique PER SCHOOL: two schools may both have a grade 1.
+        constraints = [
+            models.UniqueConstraint(
+                fields=["school", "level"], name="grade_unique_level_per_school"
+            )
+        ]
 
     def __str__(self):
         return f"Grade {self.level}"
 
 
-class Subject(TimeStampedModel):
-    name = models.CharField(max_length=100, unique=True)
+class Subject(TenantModel):
+    name = models.CharField(max_length=100)
 
     objects = SharedQuerySet.as_manager()
 
     class Meta:
         ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["school", "name"], name="subject_unique_name_per_school"
+            )
+        ]
 
     def __str__(self):
         return self.name
 
 
-class SchoolClass(TimeStampedModel):
+class SchoolClass(TenantModel):
     # Named SchoolClass because `class` is a Python keyword.
-    name = models.CharField(max_length=50, unique=True)
+    name = models.CharField(max_length=50)
     capacity = models.PositiveSmallIntegerField()
     supervisor = models.ForeignKey(
         "people.Teacher", null=True, blank=True, on_delete=models.SET_NULL, related_name="classes"
@@ -135,13 +147,14 @@ class SchoolClass(TimeStampedModel):
         # Meta.constraints are enforced by the database itself (the last line of defence).
         constraints = [
             models.CheckConstraint(condition=Q(capacity__gt=0), name="class_capacity_positive"),
+            models.UniqueConstraint(fields=["school", "name"], name="class_unique_name_per_school"),
         ]
 
     def __str__(self):
         return self.name
 
 
-class Lesson(TimeStampedModel):
+class Lesson(TenantModel):
     """A weekly timetable slot (day + time of day), not a single dated event."""
 
     name = models.CharField(max_length=100)
@@ -183,7 +196,7 @@ class Lesson(TimeStampedModel):
         return f"{self.name} ({self.school_class})"
 
 
-class Exam(TimeStampedModel):
+class Exam(TenantModel):
     title = models.CharField(max_length=200)
     start_time = models.DateTimeField()
     end_time = models.DateTimeField()
@@ -203,7 +216,7 @@ class Exam(TimeStampedModel):
         return self.title
 
 
-class Assignment(TimeStampedModel):
+class Assignment(TenantModel):
     title = models.CharField(max_length=200)
     start_date = models.DateTimeField()
     due_date = models.DateTimeField()
@@ -223,7 +236,7 @@ class Assignment(TimeStampedModel):
         return self.title
 
 
-class Result(TimeStampedModel):
+class Result(TenantModel):
     score = models.PositiveSmallIntegerField()
     exam = models.ForeignKey(
         Exam, null=True, blank=True, on_delete=models.CASCADE, related_name="results"
@@ -274,7 +287,7 @@ class Result(TimeStampedModel):
         return f"{self.student}: {self.score}"
 
 
-class Attendance(TimeStampedModel):
+class Attendance(TenantModel):
     date = models.DateField()
     present = models.BooleanField(default=False)
     student = models.ForeignKey(

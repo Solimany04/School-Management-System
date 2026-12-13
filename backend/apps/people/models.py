@@ -6,6 +6,7 @@ from django.db.models import Q
 from apps.accounts.models import Role
 from apps.core.models import Sex, TimeStampedModel
 from apps.core.querysets import ScopedQuerySet
+from apps.tenancy.models import TenantModel
 
 
 class ProfileQuerySet(ScopedQuerySet):
@@ -115,7 +116,10 @@ class Teacher(Profile, PersonDetails):
         ordering = ["user__last_name", "user__first_name"]
 
 
-class Student(Profile, PersonDetails):
+# TenantModel goes first so its school column and cross-school clean() are part of Student.
+# Both bases inherit the same abstract TimeStampedModel, which Python's MRO handles cleanly,
+# and every clean() calls super().clean(), so the whole chain runs.
+class Student(TenantModel, Profile, PersonDetails):
     ROLE = Role.STUDENT
     # PROTECT: you cannot delete a parent/class that still has students.
     parent = models.ForeignKey("Parent", on_delete=models.PROTECT, related_name="students")
