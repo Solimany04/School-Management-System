@@ -5,9 +5,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from django.utils.timezone import localdate
 
-from apps.academics.models import Attendance
-from apps.communication.models import Announcement, Event
+from apps.communication.models import Event
 from apps.core.models import week_start
+from apps.tenancy.models import School
 
 ROLES = ["admin", "teacher", "student", "parent"]
 
@@ -18,8 +18,9 @@ def ids(res):
 
 
 def event(school_class=None, start=datetime(2026, 6, 1, 9, tzinfo=UTC), **kw):
+    school = school_class.school if school_class else School.objects.get()
     return Event.objects.create(
-        title=kw.pop("title", "Event"), description="d", start_time=start,
+        school=school, title=kw.pop("title", "Event"), description="d", start_time=start,
         end_time=start + timedelta(hours=1), school_class=school_class, **kw,
     )  # fmt: skip
 
@@ -31,13 +32,13 @@ def notices(people, factory):
         "school_wide": event(),
         "mine": event(people.school_class),
         "other": event(other_class),
-        "ann_mine": Announcement.objects.create(
+        "ann_mine": factory.announcement(
             title="A",
             description="d",
             date=datetime(2026, 6, 1, tzinfo=UTC),
             school_class=people.school_class,
         ),  # fmt: skip
-        "ann_other": Announcement.objects.create(
+        "ann_other": factory.announcement(
             title="B",
             description="d",
             date=datetime(2026, 6, 2, tzinfo=UTC),
@@ -145,10 +146,10 @@ def test_weekly_attendance_this_week_only(people, client_for, factory):
     lesson = factory.lesson(teacher=people.teacher_profile, school_class=people.school_class)
     monday = week_start(localdate()) + timedelta(days=1)  # the week starts on Sunday
     mate = factory.student(school_class=people.school_class)
-    Attendance.objects.create(date=monday, present=True, student=people.student_profile,
+    factory.attendance(date=monday, present=True, student=people.student_profile,
                               lesson=lesson)  # fmt: skip
-    Attendance.objects.create(date=monday, present=False, student=mate, lesson=lesson)
-    Attendance.objects.create(date=monday - timedelta(days=7), present=True,
+    factory.attendance(date=monday, present=False, student=mate, lesson=lesson)
+    factory.attendance(date=monday - timedelta(days=7), present=True,
                               student=people.student_profile, lesson=lesson)  # fmt: skip
     data = client_for(people.admin).get("/api/dashboard/weekly-attendance/").json()
     assert [d["name"] for d in data] == ["Sun", "Mon", "Tue", "Wed", "Thu"]
@@ -165,9 +166,9 @@ def test_student_attendance_rate(people, client_for, factory):
     assert client_for(people.student).get(url).json() == {"rate": None}
     jan_1 = localdate().replace(month=1, day=1)
     for i, present in enumerate([True, True, True, False]):
-        Attendance.objects.create(date=jan_1 + timedelta(days=i), present=present,
+        factory.attendance(date=jan_1 + timedelta(days=i), present=present,
                                   student=people.student_profile, lesson=lesson)  # fmt: skip
-    Attendance.objects.create(
+    factory.attendance(
         date=jan_1 - timedelta(days=1), present=False, student=people.student_profile, lesson=lesson
     )  # last year: ignored
     assert client_for(people.parent).get(url).json() == {"rate": 75.0}
