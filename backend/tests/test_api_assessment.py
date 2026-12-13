@@ -4,7 +4,7 @@ from datetime import time
 
 import pytest
 
-from apps.academics.models import Attendance, Exam, Result
+from apps.academics.models import Attendance, Exam
 
 ROLES = ["admin", "teacher", "student", "parent"]
 
@@ -214,8 +214,8 @@ def test_result_student_outside_class_is_400(people, client_for, mine, factory):
     assert res.status_code == 400 and "studentId" in res.json()
 
 
-def test_duplicate_result_is_400(people, client_for, mine):
-    Result.objects.create(score=1, exam=mine["exam"], student=people.student_profile)
+def test_duplicate_result_is_400(people, client_for, mine, factory):
+    factory.result(score=1, exam=mine["exam"], student=people.student_profile)
     body = {"score": 70, "examId": mine["exam"].pk, "studentId": people.student.pk}
     assert client_for(people.admin).post("/api/results/", body, format="json").status_code == 400
 
@@ -228,9 +228,9 @@ def test_teacher_cannot_grade_other_teachers_exam(people, client_for, theirs, fa
 
 
 def test_result_scoping(people, client_for, mine, factory):
-    mine_result = Result.objects.create(score=90, exam=mine["exam"], student=people.student_profile)
+    mine_result = factory.result(score=90, exam=mine["exam"], student=people.student_profile)
     mate = factory.student(school_class=people.school_class)
-    mate_result = Result.objects.create(score=60, exam=mine["exam"], student=mate)
+    mate_result = factory.result(score=60, exam=mine["exam"], student=mate)
     assert ids(client_for(people.student).get("/api/results/")) == [mine_result.pk]
     assert ids(client_for(people.parent).get("/api/results/")) == [mine_result.pk]
     assert ids(client_for(people.teacher).get("/api/results/")) == sorted(
@@ -262,11 +262,11 @@ def test_attendance_student_outside_class_is_400(people, client_for, mine, facto
 
 
 def test_attendance_scoping_and_filters(people, client_for, mine, factory):
-    mine_row = Attendance.objects.create(
+    mine_row = factory.attendance(
         date="2026-06-01", present=True, student=people.student_profile, lesson=mine["lesson"]
     )
     mate = factory.student(school_class=people.school_class)
-    Attendance.objects.create(date="2026-06-01", present=False, student=mate, lesson=mine["lesson"])
+    factory.attendance(date="2026-06-01", present=False, student=mate, lesson=mine["lesson"])
     assert ids(client_for(people.student).get("/api/attendance/")) == [mine_row.pk]
     assert ids(client_for(people.parent).get("/api/attendance/")) == [mine_row.pk]
     res = client_for(people.admin).get("/api/attendance/", {"present": "false"})

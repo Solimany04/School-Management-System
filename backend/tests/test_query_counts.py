@@ -16,9 +16,6 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from apps.academics.models import Attendance, Result
-from apps.communication.models import Announcement, Event
-
 LISTS = [
     "grades", "subjects", "classes", "teachers", "students", "parents", "lessons", "exams",
     "assignments", "results", "attendance", "events", "announcements",
@@ -27,8 +24,8 @@ DASHBOARD = ["dashboard/counts", "dashboard/gender-counts", "dashboard/weekly-at
 
 
 @pytest.fixture
-def school(factory, people):
-    """`school.add_batch()` adds one more of everything, all visible to every role in `people`.
+def batches(factory, people):
+    """`batches.add_batch()` adds one more of everything, all visible to every role in `people`.
 
     Every batch hangs off the same teacher, parent and student class, so the scoped lists of
     the teacher, student and parent grow too, not just the admin's.
@@ -38,7 +35,7 @@ def school(factory, people):
     home_class.supervisor = teacher
     home_class.save()
 
-    class School:
+    class Batches:
         def add_batch(self):
             subject = factory.subject()
             teacher.subjects.add(subject)
@@ -50,22 +47,20 @@ def school(factory, people):
                 exam = factory.exam(lesson=lesson)
                 assignment = factory.assignment(lesson=lesson)
                 for student in (people.student_profile, child):
-                    Result.objects.create(score=80, exam=exam, student=student)
-                    Result.objects.create(score=70, assignment=assignment, student=student)
-                    Attendance.objects.create(
+                    factory.result(score=80, exam=exam, student=student)
+                    factory.result(score=70, assignment=assignment, student=student)
+                    factory.attendance(
                         date=date.today() - timedelta(days=_next_day()),
                         present=True, student=student, lesson=lesson,
                     )  # fmt: skip
             now = datetime.now(UTC)
-            Event.objects.create(
+            factory.event(
                 title="Trip", description="-", start_time=now, end_time=now + timedelta(hours=1),
                 school_class=home_class,
             )  # fmt: skip
-            Announcement.objects.create(
-                title="News", description="-", date=now, school_class=home_class
-            )
+            factory.announcement(title="News", description="-", date=now, school_class=home_class)
 
-    return School()
+    return Batches()
 
 
 _day = iter(range(1, 10_000))
@@ -83,11 +78,11 @@ def _count(client, url: str) -> int:
     return len(ctx.captured_queries)
 
 
-def _assert_flat(client, url, school, django_assert_num_queries):
-    school.add_batch()
+def _assert_flat(client, url, batches, django_assert_num_queries):
+    batches.add_batch()
     expected = _count(client, url)
-    school.add_batch()
-    school.add_batch()
+    batches.add_batch()
+    batches.add_batch()
     with django_assert_num_queries(expected):
         client.get(url)
 
@@ -96,18 +91,18 @@ def _assert_flat(client, url, school, django_assert_num_queries):
 @pytest.mark.parametrize("role", ["admin", "teacher", "student", "parent"])
 @pytest.mark.parametrize("endpoint", LISTS)
 def test_list_query_count_is_flat(
-    endpoint, role, people, school, client_for, django_assert_num_queries
+    endpoint, role, people, batches, client_for, django_assert_num_queries
 ):
     client = client_for(getattr(people, role))
     url = f"/api/{endpoint}/"
     if client.get(url).status_code == 403:
         pytest.skip(f"{role} may not list {endpoint}")
-    _assert_flat(client, url, school, django_assert_num_queries)
+    _assert_flat(client, url, batches, django_assert_num_queries)
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("endpoint", DASHBOARD)
 def test_dashboard_query_count_is_flat(
-    endpoint, people, school, client_for, django_assert_num_queries
+    endpoint, people, batches, client_for, django_assert_num_queries
 ):
-    _assert_flat(client_for(people.admin), f"/api/{endpoint}/", school, django_assert_num_queries)
+    _assert_flat(client_for(people.admin), f"/api/{endpoint}/", batches, django_assert_num_queries)

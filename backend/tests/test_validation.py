@@ -61,10 +61,12 @@ def test_student_capacity(factory):
 
 def test_attendance_student_must_be_in_lesson_class(factory):
     student = factory.student()
-    ok = Attendance(student=student, date=date(2026, 5, 4),
+    ok = Attendance(school=student.school, student=student, date=date(2026, 5, 4),
                     lesson=factory.lesson(school_class=student.school_class))  # fmt: skip
     ok.full_clean()
-    bad = Attendance(student=student, date=date(2026, 5, 4), lesson=factory.lesson())
+    bad = Attendance(
+        school=student.school, student=student, date=date(2026, 5, 4), lesson=factory.lesson()
+    )
     with pytest.raises(ValidationError):
         bad.full_clean()
 
@@ -72,12 +74,12 @@ def test_attendance_student_must_be_in_lesson_class(factory):
 def test_result_student_must_be_in_lesson_class(factory):
     student = factory.student()
     own = factory.exam(lesson=factory.lesson(school_class=student.school_class))
-    Result(score=80, student=student, exam=own).full_clean()
+    Result(school=student.school, score=80, student=student, exam=own).full_clean()
     other = factory.exam()
     with pytest.raises(ValidationError):
-        Result(score=80, student=student, exam=other).full_clean()
+        Result(school=student.school, score=80, student=student, exam=other).full_clean()
     with pytest.raises(ValidationError):  # clean() also reports "neither set"
-        Result(score=80, student=student).full_clean()
+        Result(school=student.school, score=80, student=student).full_clean()
 
 
 def test_profile_role_must_match_user(make_user):

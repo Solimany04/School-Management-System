@@ -2,7 +2,7 @@
 
 import pytest
 
-from apps.academics.models import Grade, SchoolClass, Subject
+from apps.academics.models import SchoolClass, Subject
 
 ROLES = ["admin", "teacher", "student", "parent"]
 
@@ -55,9 +55,9 @@ def test_non_admin_cannot_edit_or_delete_class(people, client_for, role):
 # --------------------------------------------------------------------------- grades
 
 
-def test_grade_duplicate_level_is_400(people, client_for):
+def test_grade_duplicate_level_is_400(people, client_for, factory):
     client = client_for(people.admin)
-    Grade.objects.create(level=50)
+    factory.grade(level=50)
     res = client.post("/api/grades/", {"level": 50}, format="json")
     assert res.status_code == 400
     assert "level" in res.json()

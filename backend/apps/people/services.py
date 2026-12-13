@@ -92,6 +92,7 @@ def create_student(
     phone: str | None = None,
     email: str = "",
     img: str = "",
+    school=None,
 ) -> Student:
     with transaction.atomic():
         # select_for_update() locks the class row until the transaction ends, so two
@@ -101,7 +102,9 @@ def create_student(
             role=Role.STUDENT, username=username, password=password,
             first_name=first_name, last_name=last_name, email=email,
         )  # fmt: skip
+        # No school given: the student joins their class's school.
         student = Student(
+            school=school or school_class.school,
             user=user, phone=phone, address=address, img=img, blood_type=blood_type,
             sex=sex, birthday=birthday, parent_id=parent_id, school_class=school_class,
         )  # fmt: skip

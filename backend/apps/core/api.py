@@ -8,6 +8,8 @@ from rest_framework.exceptions import APIException
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from apps.accounts.models import Role
+from apps.tenancy.context import current_school
+from apps.tenancy.models import TenantModel
 
 ALL_ROLES = tuple(Role)
 
@@ -58,6 +60,15 @@ class ScopedModelViewSet(viewsets.ModelViewSet):
 
     def can_write_object(self, user, obj):
         return True
+
+    def perform_create(self, serializer):
+        # `school` is never an API field: the server decides it. save(**kwargs) merges the
+        # extra values into validated_data, so they reach the model before full_clean().
+        model = serializer.Meta.model
+        if issubclass(model, TenantModel):
+            serializer.save(school=current_school(self.request))
+        else:
+            serializer.save()  # teachers and parents are global (no school) in v1.1
 
     def perform_destroy(self, instance):
         try:

@@ -5,9 +5,8 @@ from datetime import UTC, date, datetime, time, timedelta
 import pytest
 from django.db import IntegrityError, transaction
 
-from apps.academics.models import Assignment, Attendance, Exam, Lesson, Result, SchoolClass
+from apps.academics.models import Assignment, Exam, Lesson, SchoolClass
 from apps.accounts.models import User
-from apps.communication.models import Event
 from apps.core.models import TimeStampedModel
 
 T0 = datetime(2026, 5, 1, 9, tzinfo=UTC)
@@ -36,49 +35,47 @@ def test_assignment_due_not_before_start(factory):
     factory.assignment(start_date=T0, due_date=T0)  # equal is allowed
 
 
-def test_event_end_must_be_after_start(db):
+def test_event_end_must_be_after_start(factory):
     expect_integrity_error(
-        lambda: Event.objects.create(title="x", description="x", start_time=T0, end_time=T0)
+        lambda: factory.event(title="x", description="x", start_time=T0, end_time=T0)
     )
 
 
 def test_result_score_range(factory):
     student = factory.student()
     exam = factory.exam(lesson=factory.lesson(school_class=student.school_class))
-    expect_integrity_error(lambda: Result.objects.create(score=101, exam=exam, student=student))
+    expect_integrity_error(lambda: factory.result(score=101, exam=exam, student=student))
 
 
 def test_result_needs_exactly_one_source(factory):
     student = factory.student()
     lesson = factory.lesson(school_class=student.school_class)
     exam, assignment = factory.exam(lesson=lesson), factory.assignment(lesson=lesson)
-    expect_integrity_error(lambda: Result.objects.create(score=50, student=student))  # neither
+    expect_integrity_error(lambda: factory.result(score=50, student=student))  # neither
     expect_integrity_error(  # both
-        lambda: Result.objects.create(score=50, student=student, exam=exam, assignment=assignment)
+        lambda: factory.result(score=50, student=student, exam=exam, assignment=assignment)
     )
-    Result.objects.create(score=50, student=student, exam=exam)  # one is fine
-    Result.objects.create(score=50, student=student, assignment=assignment)
+    factory.result(score=50, student=student, exam=exam)  # one is fine
+    factory.result(score=50, student=student, assignment=assignment)
 
 
 def test_result_unique_per_student_and_source(factory):
     student = factory.student()
     lesson = factory.lesson(school_class=student.school_class)
     exam, assignment = factory.exam(lesson=lesson), factory.assignment(lesson=lesson)
-    Result.objects.create(score=50, student=student, exam=exam)
-    Result.objects.create(score=50, student=student, assignment=assignment)
-    expect_integrity_error(lambda: Result.objects.create(score=60, student=student, exam=exam))
-    expect_integrity_error(
-        lambda: Result.objects.create(score=60, student=student, assignment=assignment)
-    )
+    factory.result(score=50, student=student, exam=exam)
+    factory.result(score=50, student=student, assignment=assignment)
+    expect_integrity_error(lambda: factory.result(score=60, student=student, exam=exam))
+    expect_integrity_error(lambda: factory.result(score=60, student=student, assignment=assignment))
 
 
 def test_attendance_unique_per_student_lesson_date(factory):
     student = factory.student()
     lesson = factory.lesson(school_class=student.school_class)
-    Attendance.objects.create(student=student, lesson=lesson, date=date(2026, 5, 4))
-    Attendance.objects.create(student=student, lesson=lesson, date=date(2026, 5, 5))  # other day
+    factory.attendance(student=student, lesson=lesson, date=date(2026, 5, 4))
+    factory.attendance(student=student, lesson=lesson, date=date(2026, 5, 5))  # other day
     expect_integrity_error(
-        lambda: Attendance.objects.create(student=student, lesson=lesson, date=date(2026, 5, 4))
+        lambda: factory.attendance(student=student, lesson=lesson, date=date(2026, 5, 4))
     )
 
 

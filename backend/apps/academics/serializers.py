@@ -271,7 +271,8 @@ class BulkAttendanceSerializer(serializers.Serializer):
                     lesson=lesson,
                     date=day,
                     student_id=r["studentId"],
-                    defaults={"present": r["present"]},
+                    # The mark belongs to the lesson's school.
+                    defaults={"present": r["present"], "school_id": lesson.school_id},
                 )[0]
                 for r in self.validated_data["records"]
             ]

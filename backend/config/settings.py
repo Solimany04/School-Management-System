@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     # Our apps
     "apps.core",
     "apps.accounts",
+    "apps.tenancy",
     "apps.academics",
     "apps.people",
     "apps.communication",

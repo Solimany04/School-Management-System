@@ -38,7 +38,11 @@ from apps.core.models import Weekday, school_weekday, week_start
 from apps.demo.plan import FULL, SMALL, Plan, build_plan
 from apps.people.models import Parent, Student, Teacher
 from apps.people.services import create_parent, create_student, create_teacher
+from apps.tenancy.models import School
+from apps.tenancy.services import create_school
 
+SCHOOL_SLUG = "demo-a"
+SCHOOL_NAME = {"en": "Demo School A"}
 DEFAULT_PASSWORD = "demo12345"  # only ever used when DEBUG is on
 LOGINS = [
     ("admin1", "admin"),
@@ -84,6 +88,10 @@ class Command(BaseCommand):
 
         # atomic(): all-or-nothing. A failure halfway rolls back everything below.
         with transaction.atomic():
+            # Get-or-create: --reset/--wipe delete school CONTENT but keep the School row itself.
+            self.school = School.objects.filter(slug=SCHOOL_SLUG).first() or create_school(
+                slug=SCHOOL_SLUG, name=SCHOOL_NAME
+            )
             if options["wipe"]:
                 self._wipe(plan)
             elif options["reset"]:
@@ -110,15 +118,18 @@ class Command(BaseCommand):
         users(username__in=[p.username for p in plan.students]).delete()  # cascades profiles
         users(username__in=[p.username for p in plan.parents]).delete()
         # Deleting classes cascades lessons, exams, assignments, results, attendance, events.
-        SchoolClass.objects.filter(name__in=[c[0] for c in plan.classes]).delete()
+        mine = {"school": self.school}  # only this school's rows (other schools may share names)
+        SchoolClass.objects.filter(name__in=[c[0] for c in plan.classes], **mine).delete()
         users(username__in=[p.username for p in plan.teachers]).delete()
         users(username__in=plan.admins).delete()
-        Subject.objects.filter(name__in=plan.subjects).delete()
+        Subject.objects.filter(name__in=plan.subjects, **mine).delete()
         levels = range(1, plan.scale.grades + 1)
-        Grade.objects.filter(level__in=levels, classes__isnull=True).delete()
-        Event.objects.filter(title__in=[e[0] for e in plan.events], school_class=None).delete()
+        Grade.objects.filter(level__in=levels, classes__isnull=True, **mine).delete()
+        Event.objects.filter(
+            title__in=[e[0] for e in plan.events], school_class=None, **mine
+        ).delete()
         Announcement.objects.filter(
-            title__in=[a[0] for a in plan.announcements], school_class=None
+            title__in=[a[0] for a in plan.announcements], school_class=None, **mine
         ).delete()
 
     def _wipe(self, plan: Plan) -> None:
@@ -174,9 +185,11 @@ class Command(BaseCommand):
             self._classes[name], _ = self._get_or_create(
                 SchoolClass, name=name, defaults={"capacity": capacity, "grade": grades[level]}
             )
-        return {s.name: s for s in Subject.objects.filter(name__in=plan.subjects)}
+        subjects = Subject.objects.filter(name__in=plan.subjects, school=self.school)
+        return {s.name: s for s in subjects}
 
     def _get_or_create(self, model, defaults=None, **lookup):
+        lookup = {"school": self.school, **lookup}  # every row it makes belongs to the demo school
         obj = model.objects.filter(**lookup).first()
         if obj:
             return obj, False
@@ -227,7 +240,7 @@ class Command(BaseCommand):
                     username=p.username, first_name=p.first_name, last_name=p.last_name,
                     email=p.email, phone=p.phone, address=p.address, blood_type=p.blood_type,
                     sex=p.sex, birthday=p.birthday, parent_id=parent_pk[p.parent],
-                    class_id=self._classes[p.school_class].pk, **common,
+                    class_id=self._classes[p.school_class].pk, school=self.school, **common,
                 )  # fmt: skip
 
     def _lessons(self, plan: Plan, subjects: dict) -> None:
@@ -239,7 +252,7 @@ class Command(BaseCommand):
         # per lesson (Lesson.clean() would do 2 queries each; slow against a remote database).
         busy: dict[tuple, list[tuple[time, time]]] = {}
         existing = set()
-        for lesson in Lesson.objects.all():
+        for lesson in Lesson.objects.filter(school=self.school):
             existing.add((lesson.school_class_id, lesson.day, lesson.start_time))
             for key in (("c", lesson.school_class_id), ("t", lesson.teacher_id)):
                 busy.setdefault((*key, lesson.day), []).append((lesson.start_time, lesson.end_time))
@@ -257,6 +270,7 @@ class Command(BaseCommand):
                 slots.append((start, end))
             new.append(
                 Lesson(
+                    school=self.school,
                     name=lp.name,
                     day=lp.day,
                     start_time=start,
@@ -275,7 +289,7 @@ class Command(BaseCommand):
     def _work_and_results(self, plan: Plan, today: date, rng: random.Random) -> None:
         self._lesson_cache = {
             (lesson.school_class.name, lesson.day, lesson.start_time): lesson
-            for lesson in Lesson.objects.select_related("school_class")
+            for lesson in Lesson.objects.filter(school=self.school).select_related("school_class")
         }
         sunday = week_start(today)
         for w in plan.work:
@@ -301,17 +315,29 @@ class Command(BaseCommand):
         # Results only for work that is already over, for every student of the lesson's class.
         now = timezone.now()
         students_by_class: dict[int, list[Student]] = {}
-        for s in Student.objects.order_by("pk"):
+        for s in Student.objects.filter(school=self.school).order_by("pk"):
             students_by_class.setdefault(s.school_class_id, []).append(s)
         rows = []
-        exams = Exam.objects.filter(end_time__lt=now).select_related("lesson").order_by("pk")
+        exams = (
+            Exam.objects.filter(school=self.school, end_time__lt=now)
+            .select_related("lesson")
+            .order_by("pk")
+        )
         for exam in exams:
             for s in students_by_class.get(exam.lesson.school_class_id, []):
-                rows.append(Result(score=self._score(rng), exam=exam, student=s))
-        assignments = Assignment.objects.filter(due_date__lt=now).select_related("lesson")
+                rows.append(
+                    Result(school=self.school, score=self._score(rng), exam=exam, student=s)
+                )
+        assignments = Assignment.objects.filter(
+            school=self.school, due_date__lt=now
+        ).select_related("lesson")
         for assignment in assignments.order_by("pk"):
             for s in students_by_class.get(assignment.lesson.school_class_id, []):
-                rows.append(Result(score=self._score(rng), assignment=assignment, student=s))
+                rows.append(
+                    Result(
+                        school=self.school, score=self._score(rng), assignment=assignment, student=s
+                    )
+                )
         # ignore_conflicts: the unique constraints silently skip rows that already exist.
         Result.objects.bulk_create(rows, batch_size=500, ignore_conflicts=True)
 
@@ -322,7 +348,7 @@ class Command(BaseCommand):
     def _attendance(self, plan: Plan, today: date, rng: random.Random) -> None:
         """Past school days only (today is left open for the v1.1 'take attendance' screen)."""
         lessons_by_class_day: dict[tuple, list[Lesson]] = {}
-        for lesson in Lesson.objects.order_by("start_time"):
+        for lesson in Lesson.objects.filter(school=self.school).order_by("start_time"):
             lessons_by_class_day.setdefault((lesson.school_class_id, lesson.day), []).append(lesson)
         days = [
             today - timedelta(days=n)
@@ -330,14 +356,18 @@ class Command(BaseCommand):
             if school_weekday(today - timedelta(days=n)) is not None
         ]
         rows = []
-        for student in Student.objects.order_by("pk"):
+        for student in Student.objects.filter(school=self.school).order_by("pk"):
             rate = rng.uniform(0.82, 0.99)  # each student has their own reliability
             for d in sorted(days):
                 day_name = school_weekday(d).value
                 for lesson in lessons_by_class_day.get((student.school_class_id, day_name), []):
                     rows.append(
                         Attendance(
-                            date=d, present=rng.random() < rate, student=student, lesson=lesson
+                            school=self.school,
+                            date=d,
+                            present=rng.random() < rate,
+                            student=student,
+                            lesson=lesson,
                         )
                     )
         Attendance.objects.bulk_create(rows, batch_size=1000, ignore_conflicts=True)
@@ -348,7 +378,9 @@ class Command(BaseCommand):
 
         for title, description, offset, class_name in plan.events:
             school_class = self._classes[class_name] if class_name else None
-            if not Event.objects.filter(title=title, school_class=school_class).exists():
+            if not Event.objects.filter(
+                school=self.school, title=title, school_class=school_class
+            ).exists():
                 self._get_or_create(
                     Event, title=title, school_class=school_class,
                     defaults={"description": description, "start_time": when(offset, 10),
