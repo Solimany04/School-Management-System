@@ -4,8 +4,11 @@ This app sits right above `apps.core` (it imports only core), so every domain ap
 `TenantModel` from here without an import cycle.
 """
 
+from django.conf import settings
 from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import models
+from django.db.models import ProtectedError, Q
+from django.utils import timezone
 
 from apps.core.models import TimeStampedModel
 
@@ -126,3 +129,115 @@ class TenantModel(TimeStampedModel):
                     else:
                         errors.setdefault(field, []).append(error)
             raise ValidationError(errors) from e
+
+
+class RoleQuerySet(models.QuerySet):
+    def delete(self):
+        # QuerySet.delete() never calls Role.delete(), so guard the bulk path too.
+        if self.filter(is_default=True).exists():
+            raise ProtectedError("Default roles cannot be deleted.", set(self))
+        return super().delete()
+
+
+class Role(TenantModel):
+    """What a person IS in one school (manager, teacher, ...). Each school owns its roles.
+
+    Two columns decide what the person gets: `portal` is which app they see, and `reach` is
+    which rows they may read. (Per-permission codes arrive in v1.2.)
+    """
+
+    class Portal(models.TextChoices):
+        STAFF = "staff", "Staff"
+        GUARDIAN = "guardian", "Guardian"
+        STUDENT = "student", "Student"
+
+    class Reach(models.TextChoices):
+        SCHOOL = "school", "Whole school"
+        STAGE = "stage", "Stage"
+        GRADE = "grade", "Grade"
+        CLASS = "class", "Class"
+        OWN_SECTIONS = "own_sections", "Own sections"
+        OWN_CHILDREN = "own_children", "Own children"
+        SELF = "self", "Self"
+
+    # "manager" | "teacher" | "guardian" | "student" for the seeded defaults.
+    code = models.SlugField(max_length=50)
+    # One value per language, e.g. {"en": "Manager"}.
+    name = models.JSONField(default=dict)
+    portal = models.CharField(max_length=10, choices=Portal)
+    # Only school, own_sections, own_children and self are implemented in v1.1. stage, grade
+    # and class exist as choices so roles can be created now, but `for_user` returns no rows
+    # for them until v1.2 adds MembershipScope (WHICH stage/grade/class a person covers).
+    reach = models.CharField(max_length=15, choices=Reach)
+    is_default = models.BooleanField(default=False)  # seeded roles cannot be deleted
+
+    objects = RoleQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(fields=["school", "code"], name="role_unique_code_per_school"),
+            # The portal fixes what reach makes sense: a guardian only ever sees their own
+            # children, a student only themselves, and staff never use those two.
+            models.CheckConstraint(
+                condition=(
+                    Q(portal="guardian", reach="own_children")
+                    | Q(portal="student", reach="self")
+                    | (Q(portal="staff") & ~Q(reach__in=["own_children", "self"]))
+                ),
+                name="role_portal_matches_reach",
+            ),
+        ]
+
+    @property
+    def display_name(self) -> str:
+        name = self.name or {}
+        if isinstance(name, dict):
+            return name.get("en") or next(iter(name.values()), self.code)
+        return str(name)
+
+    def delete(self, *args, **kwargs):
+        if self.is_default:
+            raise ProtectedError("Default roles cannot be deleted.", {self})
+        return super().delete(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.display_name} ({self.school_id})"
+
+
+class Membership(TenantModel):
+    """A person's identity in one school: this user, in this school, with this role.
+
+    Authentication says who you ARE (the User); a membership says what you ARE THERE. One
+    user can have many (a teacher in two schools, or a teacher who is also a guardian).
+    Ending a membership (is_active=False, left_on=...) removes the person from that school
+    only; the User and their other schools are untouched.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="memberships"
+    )
+    # PROTECT: a role that people still hold cannot be deleted.
+    role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name="memberships")
+    is_active = models.BooleanField(default=True)
+    joined_on = models.DateField(default=timezone.localdate)
+    left_on = models.DateField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "school", "role"], name="membership_unique_user_school_role"
+            ),
+        ]
+
+    # TenantModel.clean() already checks role.school == school (Role is a TenantModel).
+
+    def end(self) -> None:
+        """Leave the school today."""
+        self.is_active = False
+        self.left_on = timezone.localdate()
+        self.save(update_fields=["is_active", "left_on", "updated_at"])
+
+    def __str__(self):
+        return f"{self.user_id} in {self.school_id} as {self.role_id}"
