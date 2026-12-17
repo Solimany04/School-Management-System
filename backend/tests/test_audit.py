@@ -1,28 +1,260 @@
 """The audit log: what gets written, what never leaks into it, who may read it, and that it
 cannot be changed afterwards."""
 
+from unittest.mock import patch
+
 import pytest
 from django.db import DatabaseError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 
+from apps.accounts.models import User
 from apps.audit.models import AuditLog, AuditLogImmutable
 from apps.audit.services import record, snapshot
 from apps.tenancy.models import Membership
+from apps.tenancy.services import create_school
+from tests.conftest import PASSWORD, join
+
+PERSON = {"address": "1 Main St", "bloodType": "A+", "sex": "FEMALE", "birthday": "2012-03-04"}
 
 
-def test_record_never_stores_a_secret(users):
+@pytest.fixture
+def school_b(db):
+    return create_school(slug="school-b", name={"en": "School B"})
+
+
+@pytest.fixture
+def admin(users):
+    return users["admin"]
+
+
+@pytest.fixture
+def platform_admin(db):
+    return User.objects.create_user(username="root", password=PASSWORD, is_platform_admin=True)
+
+
+def only(**filters) -> AuditLog:
+    """The one and only audit row matching `filters` (fails when there are none or several)."""
+    return AuditLog.objects.get(**filters)
+
+
+# ----------------------------------------------------------- API writes: create / update / delete
+
+
+def test_create_writes_one_row_with_the_after_snapshot(admin, school, client_for):
+    res = client_for(admin).post("/api/grades/", {"level": 7}, format="json")
+    assert res.status_code == 201
+    row = only(action="create")
+    assert (row.school, row.actor_user, row.actor_label) == (school, admin, "admin1")
+    assert row.acting_as_membership == Membership.objects.get(user=admin)
+    assert (row.target_type, row.target_id) == ("academics.grade", str(res.json()["id"]))
+    assert row.target_label  # str(obj) at the time
+    assert row.before is None
+    assert row.after["level"] == 7 and row.after["school_id"] == school.pk
+    assert "created_at" not in row.after  # bookkeeping timestamps are left out
+
+
+def test_update_stores_only_the_changed_fields(admin, factory, client_for):
+    grade = factory.grade(level=3)
+    res = client_for(admin).patch(f"/api/grades/{grade.pk}/", {"level": 9}, format="json")
+    assert res.status_code == 200
+    row = only(action="update")
+    assert row.target_id == str(grade.pk)
+    assert row.before == {"level": 3} and row.after == {"level": 9}
+
+
+def test_an_update_that_changes_nothing_writes_no_row(admin, factory, client_for):
+    grade = factory.grade(level=3)
+    res = client_for(admin).patch(f"/api/grades/{grade.pk}/", {"level": 3}, format="json")
+    assert res.status_code == 200
+    assert not AuditLog.objects.filter(action="update").exists()
+
+
+def test_delete_stores_the_before_snapshot_and_the_label(admin, factory, client_for):
+    grade = factory.grade(level=5)
+    label = str(grade)
+    assert client_for(admin).delete(f"/api/grades/{grade.pk}/").status_code == 204
+    row = only(action="delete")
+    assert row.target_id == str(grade.pk) and row.target_label == label[:255]
+    assert row.before["level"] == 5 and row.after is None
+
+
+def test_a_refused_delete_writes_nothing(admin, factory, client_for):
+    school_class = factory.school_class()  # the grade is in use, so PROTECT refuses
+    res = client_for(admin).delete(f"/api/grades/{school_class.grade_id}/")
+    assert res.status_code == 409
+    assert not AuditLog.objects.filter(action="delete").exists()
+
+
+def test_a_failed_validation_writes_nothing(admin, client_for):
+    assert client_for(admin).post("/api/grades/", {"level": "x"}, format="json").status_code == 400
+    assert AuditLog.objects.count() == 0
+
+
+def test_m2m_fields_are_id_lists(admin, factory, client_for):
+    subject = factory.subject()
+    body = {
+        "username": "new_t", "password": PASSWORD, "name": "Mona", "surname": "Kamel",
+        "subjectIds": [subject.pk], **PERSON,
+    }  # fmt: skip
+    assert client_for(admin).post("/api/teachers/", body, format="json").status_code == 201
+    row = only(action="create", target_type="people.teacher")
+    assert row.after["subjects"] == [subject.pk]
+    assert row.after["user.username"] == "new_t" and row.after["user.first_name"] == "Mona"
+
+
+def test_a_person_update_shows_user_fields_and_flags_a_password_change(admin, people, client_for):
+    url = f"/api/students/{people.student_profile.pk}/"
+    res = client_for(admin).patch(
+        url, {"name": "Renamed", "password": PASSWORD + "x"}, format="json"
+    )
+    assert res.status_code == 200, res.json()
+    row = only(action="update")
+    assert row.after == {"user.first_name": "Renamed", "credentials_changed": True}
+    assert set(row.before) == {"user.first_name"}
+    assert PASSWORD not in str(row.after)
+
+
+def test_deleting_a_person_is_recorded_as_a_deactivation(admin, people, client_for):
+    url = f"/api/students/{people.student_profile.pk}/"
+    assert client_for(admin).delete(url).status_code == 204
+    row = only(action="delete")
+    assert row.target_type == "people.student"
+    assert row.before["user.username"] == people.student.username
+    # Truthful: the profile row still exists; the membership ended and the account was switched off.
+    assert row.after == {"membership_active": False, "user_is_active": False}
+
+
+def test_bulk_attendance_writes_one_summary_row(admin, factory, client_for):
+    lesson = factory.lesson()
+    kids = [factory.student(school_class=lesson.school_class) for _ in range(2)]
+    body = {
+        "lessonId": lesson.pk, "date": "2026-05-03",
+        "records": [{"studentId": kids[0].pk, "present": True},
+                    {"studentId": kids[1].pk, "present": False}],
+    }  # fmt: skip
+    client = client_for(admin)
+    assert client.post("/api/attendance/bulk/", body, format="json").status_code == 201
+    row = only(action="attendance.bulk")
+    assert (row.target_type, row.target_id) == ("academics.lesson", str(lesson.pk))
+    assert row.before is None
+    assert row.after == {"date": "2026-05-03", "records": body["records"]}
+    # Re-submitting a correction: one more row, whose before holds the replaced marks.
+    body["records"][1]["present"] = True
+    assert client.post("/api/attendance/bulk/", body, format="json").status_code == 201
+    second = AuditLog.objects.filter(action="attendance.bulk").first()
+    assert second.before["records"] == [
+        {"studentId": kids[0].pk, "present": True},
+        {"studentId": kids[1].pk, "present": False},
+    ]
+
+
+def test_secrets_never_appear_in_any_row(admin, people, factory, client_for):
+    client = client_for(admin)
+    teacher = {"username": "t_new", "password": PASSWORD, "name": "T", "surname": "S", **PERSON}
+    student = {
+        "username": "s_new", "password": PASSWORD, "name": "S", "surname": "S",
+        "parentId": people.parent_profile.pk, "classId": people.school_class.pk, **PERSON,
+    }  # fmt: skip
+    assert client.post("/api/teachers/", teacher, format="json").status_code == 201
+    assert client.post("/api/students/", student, format="json").status_code == 201
+    pk = people.student_profile.pk
+    assert client.patch(f"/api/students/{pk}/", {"password": PASSWORD + "2"}, format="json")
+    dump = " ".join(f"{r.before} {r.after}" for r in AuditLog.objects.all()).lower()
+    assert PASSWORD.lower() not in dump and "pbkdf2" not in dump and "md5$" not in dump
+    assert "password" not in dump.replace("credentials_changed", "")
     # The safety net: even a caller that passes a secret in by hand cannot store it.
     row = record(None, "x", after={"password": "p", "nested": {"api_token": "t", "ok": 1}})
     assert row.after == {"nested": {"ok": 1}}
-    assert not any("password" in key for key in snapshot(users["admin"]))
+    assert not any("password" in key for key in snapshot(admin))
 
 
-# ------------------------------------------------------------------------ request id
+# -------------------------------------------------------------------------------- auth events
+
+
+def test_login_success_and_failure_are_recorded(users, school, api):
+    bad = api.post("/api/auth/login/", {"username": "admin1", "password": "nope"})
+    assert bad.status_code == 400
+    failed = only(action="auth.login_failed")
+    assert failed.actor_user is None and failed.actor_label == "admin1" and failed.school is None
+    assert "nope" not in str(failed.__dict__)
+    assert (
+        api.post("/api/auth/login/", {"username": "admin1", "password": PASSWORD}).status_code
+        == 200
+    )
+    row = only(action="auth.login")
+    assert row.actor_user == users["admin"] and row.school == school
+    assert row.acting_as_membership.school == school
+
+
+def test_a_failed_login_label_is_truncated(db, api):
+    api.post("/api/auth/login/", {"username": "u" * 300, "password": "x"})
+    assert len(only(action="auth.login_failed").actor_label) == 150
+
+
+def test_platform_admin_login_has_no_school(platform_admin, api):
+    api.post("/api/auth/login/", {"username": "root", "password": PASSWORD})
+    row = only(action="auth.login")
+    assert row.actor_user == platform_admin and row.school is None
+
+
+def test_logout_is_recorded_with_the_user(users, api):
+    api.post("/api/auth/login/", {"username": "teacher1", "password": PASSWORD})
+    assert api.post("/api/auth/logout/").status_code == 204
+    row = only(action="auth.logout")
+    assert row.actor_user == users["teacher"]
+
+
+def test_act_as_records_old_and_new_membership(make_user, school, school_b, api):
+    user = make_user("teacher", username="two")
+    first = Membership.objects.get(user=user)
+    second = join(user, "teacher", school_b)
+    api.force_login(user)
+    api.get("/api/auth/me/")  # picks and remembers the first membership
+    assert api.post("/api/auth/act-as/", {"membershipId": second.pk}).status_code == 200
+    row = only(action="auth.act_as")
+    assert row.before == {"membership_id": first.pk} and row.after == {"membership_id": second.pk}
+    assert row.school == school_b and row.acting_as_membership == second
+
+
+def test_token_obtain_is_recorded_and_a_bad_one_fails_without_the_password(users, school, api):
+    bad = api.post("/api/auth/token/", {"username": "admin1", "password": "wrong-pass"})
+    assert bad.status_code == 401
+    failed = only(action="auth.login_failed")
+    assert failed.actor_user is None and failed.actor_label == "admin1"
+    assert "wrong-pass" not in str(failed.__dict__)
+    assert (
+        api.post("/api/auth/token/", {"username": "admin1", "password": PASSWORD}).status_code
+        == 200
+    )
+    row = only(action="auth.token")
+    assert row.actor_user == users["admin"] and row.school == school
+
+
+# ------------------------------------------------------------------------ request id and ip
+
+
+def test_request_id_round_trip_and_stored(admin, client_for):
+    client = client_for(admin)
+    res = client.post("/api/grades/", {"level": 4}, format="json", HTTP_X_REQUEST_ID="abc-123")
+    assert res["X-Request-ID"] == "abc-123"
+    assert only(action="create").request_id == "abc-123"
 
 
 @pytest.mark.parametrize("sent", ["", "has space", "x" * 65, "semi;colon"])
 def test_a_missing_or_insane_request_id_is_replaced(db, api, sent):
     res = api.get("/api/health/", HTTP_X_REQUEST_ID=sent)
     assert res["X-Request-ID"] != sent and len(res["X-Request-ID"]) == 32
+
+
+def test_ip_comes_from_remote_addr_unless_the_proxy_header_is_trusted(admin, client_for, settings):
+    client = client_for(admin)
+    headers = {"REMOTE_ADDR": "10.0.0.1", "HTTP_X_FORWARDED_FOR": "203.0.113.9, 10.0.0.1"}
+    settings.TRUST_X_FORWARDED_FOR = False
+    client.post("/api/grades/", {"level": 1}, format="json", **headers)
+    settings.TRUST_X_FORWARDED_FOR = True
+    client.post("/api/grades/", {"level": 2}, format="json", **headers)
+    ips = list(AuditLog.objects.order_by("id").values_list("ip", flat=True))
+    assert ips == ["10.0.0.1", "203.0.113.9"]
 
 
 # ---------------------------------------------------------------------------- append-only
@@ -86,3 +318,21 @@ def test_only_nulling_the_links_is_allowed_not_setting_them(users, row):
     with pytest.raises(DatabaseError, match="append-only"), transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute("UPDATE audit_auditlog SET actor_user_id = %s", [users["admin"].pk])
+
+
+# --------------------------------------------------------------------------- query counts
+
+
+def test_the_audit_write_adds_a_bounded_number_of_queries(admin, client_for):
+    client = client_for(admin)
+
+    def post(level):
+        with CaptureQueriesContext(connection) as queries:
+            assert client.post("/api/grades/", {"level": level}, format="json").status_code == 201
+        return len(queries)
+
+    client.get("/api/auth/me/")  # warm up (session, membership) so only the write is measured
+    with patch("apps.core.api.record"):  # the same request without the audit insert
+        without = post(1)
+    # The audit insert plus the savepoint around it (SAVEPOINT + RELEASE).
+    assert post(2) - without <= 3

@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import Count, Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics
@@ -5,6 +6,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.accounts.models import RoleKind
+from apps.audit.services import record
 from apps.core.api import RolePermission, ScopedModelViewSet
 from apps.core.models import weekday_order
 from apps.tenancy.context import get_context
@@ -123,7 +125,24 @@ class AttendanceViewSet(ScopedModelViewSet):
         """
         serializer = BulkAttendanceSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
-        rows = serializer.save()
+        lesson, day = serializer.validated_data["lesson"], serializer.validated_data["date"]
+        marks = serializer.validated_data["records"]
+        with transaction.atomic():
+            # ONE audit row per bulk call (not one per student): target = the lesson,
+            # after = the date and every mark sent, before = the marks that were replaced.
+            previous = dict(
+                Attendance.objects.filter(
+                    lesson=lesson, date=day, student_id__in=[m["studentId"] for m in marks]
+                ).values_list("student_id", "present")
+            )
+            rows = serializer.save()
+            sent = [{"studentId": m["studentId"], "present": m["present"]} for m in marks]
+            was = [{"studentId": k, "present": v} for k, v in previous.items()]
+            record(
+                request, "attendance.bulk", target=lesson,
+                before={"records": was} if was else None,
+                after={"date": day, "records": sent},
+            )  # fmt: skip
         return Response(AttendanceSerializer(rows, many=True).data, status=201)
 
 
