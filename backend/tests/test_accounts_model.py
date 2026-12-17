@@ -1,16 +1,14 @@
-import pytest
-
-from apps.accounts.models import Role, User
+from apps.accounts.models import User
 
 
-def test_create_user_requires_role(db):
-    with pytest.raises(ValueError):
-        User.objects.create_user("nobody", password="x")
+def test_create_user_needs_no_role(db):
+    user = User.objects.create_user("nobody", password="x")
+    assert not user.is_platform_admin and not user.memberships.exists()
 
 
-def test_create_superuser_is_admin_staff(db):
+def test_create_superuser_is_staff_not_platform_admin(db):
     user = User.objects.create_superuser("root", "root@example.com", "x")
-    assert (user.role, user.is_staff, user.is_superuser) == (Role.ADMIN, True, True)
+    assert (user.is_staff, user.is_superuser, user.is_platform_admin) == (True, True, False)
 
 
 def test_updated_at_changes_on_save(make_user):

@@ -15,9 +15,10 @@ from apps.academics.models import (
     SchoolClass,
     Subject,
 )
-from apps.accounts.models import Role, User
+from apps.accounts.models import RoleKind, User
 from apps.communication.models import Announcement, Event
 from apps.people.models import Parent, Student, Teacher
+from apps.tenancy.models import Membership, Role
 from apps.tenancy.services import create_school
 
 PASSWORD = "s3cret-Pass!"
@@ -35,22 +36,46 @@ def _fast_hasher(settings):
     settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
 
-@pytest.fixture
-def make_user(db):
-    """Factory fixture: `make_user("teacher")` creates and returns a user with that role."""
+# API kind -> code of the default role that has it.
+ROLE_CODES = {"admin": "manager", "teacher": "teacher", "student": "student", "parent": "guardian"}
 
-    def _make(role, **extra):
-        return User.objects.create_user(
-            username=extra.pop("username", f"{role}1"), password=PASSWORD, role=role, **extra
+
+@pytest.fixture
+def school(db):
+    """The default school. Factories put every row they create in it unless told otherwise."""
+    return create_school(slug="school-a", name={"en": "School A"})
+
+
+@pytest.fixture
+def make_user(db, school):
+    """Factory fixture: `make_user("teacher")` creates a user who is a teacher in `school`.
+
+    `kind` is one of admin / teacher / student / parent. Pass `school=other` to join another
+    school, or `school=None` to create a user with no membership at all.
+    """
+    default = school
+
+    def _make(kind, school=default, **extra):
+        user = User.objects.create_user(
+            username=extra.pop("username", f"{kind}1"), password=PASSWORD, **extra
         )
+        if school is not None:
+            join(user, kind, school)
+        return user
 
     return _make
 
 
+def join(user, kind, school):
+    """Give `user` a membership in `school` with the default role of that kind."""
+    role = Role.objects.get(school=school, code=ROLE_CODES[kind])
+    return Membership.objects.create(user=user, school=school, role=role)
+
+
 @pytest.fixture
 def users(make_user):
-    """One user per role, keyed by role value."""
-    return {role.value: make_user(role.value) for role in Role}
+    """One user per kind, keyed by kind value."""
+    return {kind.value: make_user(kind.value) for kind in RoleKind}
 
 
 @pytest.fixture
@@ -62,12 +87,6 @@ def api():
 def csrf_api():
     """A client that enforces CSRF like a real browser (the default test clients skip it)."""
     return APIClient(enforce_csrf_checks=True)
-
-
-@pytest.fixture
-def school(db):
-    """The default school. Factories put every row they create in it unless told otherwise."""
-    return create_school(slug="school-a", name={"en": "School A"})
 
 
 # --- Domain factories: small functions that build valid rows; override what a test cares about.
@@ -100,7 +119,16 @@ def factory(db, make_user, school):
 
         def teacher(self, **kw):
             n = next(_seq)
-            user = make_user("teacher", username=f"teacher_{n}")
+            user = make_user(
+                "teacher", username=f"teacher_{n}", school=kw.pop("school", self.school)
+            )
+            return Teacher.objects.create(
+                **{"user": user, "address": "1 Main St", "blood_type": "A+", "sex": "MALE",
+                   "birthday": date(1980, 1, 1), **kw}
+            )  # fmt: skip
+
+        def teacher_for(self, user, **kw):
+            """A Teacher profile for an existing user (who may belong to several schools)."""
             return Teacher.objects.create(
                 **{"user": user, "address": "1 Main St", "blood_type": "A+", "sex": "MALE",
                    "birthday": date(1980, 1, 1), **kw}
@@ -108,7 +136,7 @@ def factory(db, make_user, school):
 
         def parent(self, **kw):
             n = next(_seq)
-            user = make_user("parent", username=f"parent_{n}")
+            user = make_user("parent", username=f"parent_{n}", school=kw.pop("school", self.school))
             return Parent.objects.create(
                 **{"user": user, "phone": f"+20100{n:07d}", "address": "1 Main St", **kw}
             )
@@ -123,10 +151,10 @@ def factory(db, make_user, school):
 
         def student(self, **kw):
             n = next(_seq)
-            user = make_user("student", username=f"student_{n}")
             school = self._school(kw)
+            user = make_user("student", username=f"student_{n}", school=school)
             if "parent" not in kw:
-                kw["parent"] = self.parent()
+                kw["parent"] = self.parent(school=school)
             if "school_class" not in kw:
                 kw["school_class"] = self.school_class(school=school)
             return Student.objects.create(
@@ -141,7 +169,7 @@ def factory(db, make_user, school):
             if "school_class" not in kw:
                 kw["school_class"] = self.school_class(school=school)
             if "teacher" not in kw:
-                kw["teacher"] = self.teacher()
+                kw["teacher"] = self.teacher(school=school)
             return Lesson.objects.create(
                 **{"name": "Lesson", "day": "MONDAY", "start_time": time(9), "end_time": time(10),
                    **kw}
@@ -193,18 +221,26 @@ def factory(db, make_user, school):
 
 @pytest.fixture
 def client_for(db):
-    """`client_for(user)` returns an APIClient already logged in as that user."""
+    """`client_for(user)` returns an APIClient already logged in as that user.
 
-    def _client(user):
+    The user acts as their first membership; pass `membership=` to act as another one.
+    """
+
+    def _client(user, membership=None):
         client = APIClient()
         client.force_authenticate(user)  # skips login + CSRF; auth itself is tested elsewhere
+        if membership is not None:
+            # The active membership lives in the session; the test client keeps its cookie.
+            session = client.session
+            session["membership_id"] = membership.pk
+            session.save()
         return client
 
     return _client
 
 
 @pytest.fixture
-def people(factory):
+def people(factory, make_user):
     """One user per role with a real profile, wired together.
 
     `student` is in `school_class` and is the child of `parent`. `teacher` supervises
@@ -216,7 +252,7 @@ def people(factory):
     school_class = factory.school_class()
     student = factory.student(parent=parent, school_class=school_class)
     teacher = factory.teacher()
-    admin = User.objects.create_user(username="admin_x", password=PASSWORD, role=Role.ADMIN)
+    admin = make_user("admin", username="admin_x")
     return SimpleNamespace(
         admin=admin, teacher=teacher.user, student=student.user, parent=parent.user,
         teacher_profile=teacher, student_profile=student, parent_profile=parent,

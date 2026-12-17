@@ -2,11 +2,14 @@ import pytest
 from rest_framework.test import APIClient
 from rest_framework.throttling import ScopedRateThrottle
 
-from apps.accounts.models import Role
+from apps.accounts.models import RoleKind
 from tests.conftest import PASSWORD
 
-ME_KEYS = {"id", "username", "role", "first_name", "last_name", "email"}
-ROLES = [r.value for r in Role]
+ME_KEYS = {
+    "id", "username", "role", "first_name", "last_name", "email",
+    "isPlatformAdmin", "school", "membershipId", "memberships",
+}  # fmt: skip
+ROLES = [r.value for r in RoleKind]
 
 
 def test_csrf_sets_cookie_for_anonymous(api):

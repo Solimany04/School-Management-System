@@ -151,11 +151,10 @@ def test_api_create_student_sets_the_school(people, client_for, school):
 
 
 @pytest.mark.django_db
-def test_api_without_any_school_answers_503(client_for, make_user):
-    admin = make_user("admin")
-    res = client_for(admin).post("/api/grades/", {"level": 1}, format="json")
-    assert res.status_code == 503
-    assert res.json() == {"detail": "No school is set up."}
+def test_api_without_a_membership_answers_403(client_for, make_user):
+    nobody = make_user("admin", school=None)  # a user who belongs to no school
+    res = client_for(nobody).post("/api/grades/", {"level": 1}, format="json")
+    assert res.status_code == 403
 
 
 def test_bulk_attendance_rows_get_the_lessons_school(people, client_for, factory):

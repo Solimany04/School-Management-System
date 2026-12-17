@@ -128,7 +128,9 @@ def test_wipe_removes_visitor_changes_and_rebuilds(seed, factory):
     seed()
     first = counts()
     demo_class = SchoolClass.objects.order_by("pk").first()
-    factory.student(school_class=demo_class)  # would block --reset (PROTECT)
+    factory.student(
+        school_class=demo_class, school=demo_class.school
+    )  # would block --reset (PROTECT)
     demo_class.name = "Renamed by a visitor"
     demo_class.save()
     User.objects.filter(username="teacher1").update(is_active=False)  # "deleted" in the UI
@@ -143,3 +145,44 @@ def test_wipe_keeps_the_owners_superuser(seed):
     owner = User.objects.create_superuser("owner", "owner@example.com", "x")
     seed("--wipe", "--yes-really")
     assert User.objects.filter(pk=owner.pk).exists()
+
+
+def test_every_seeded_person_has_the_matching_membership(seed):
+    from apps.tenancy.models import Membership, School
+
+    seed()
+    school = School.objects.get(slug="demo-a")
+    expected = {
+        "admin": "manager",
+        "teacher": "teacher",
+        "student": "student",
+        "parent": "guardian",
+    }
+    for username in LOGINS:
+        membership = Membership.objects.get(user__username=username, school=school)
+        assert membership.role.code == expected[username.rstrip("0123456789")]
+        assert membership.is_active
+    assert Membership.objects.count() == User.objects.count()
+    assert User.objects.get(username="admin1").is_superuser  # still a superuser for now
+
+
+def test_reset_and_wipe_drop_demo_memberships_but_keep_school_and_roles(seed):
+    from apps.tenancy.models import Membership, Role, School
+
+    seed()
+    before = (Membership.objects.count(), Role.objects.count(), School.objects.count())
+    for flag in ("--reset", "--wipe"):
+        seed(flag, "--yes-really")
+        assert (Membership.objects.count(), Role.objects.count(), School.objects.count()) == before
+        assert not Membership.objects.filter(user__isnull=True).exists()
+
+
+def test_wipe_leaves_other_schools_people_alone(seed, factory):
+    from apps.tenancy.models import Membership
+    from apps.tenancy.services import create_school
+
+    seed()
+    other = create_school(slug="other", name={"en": "Other"})
+    teacher = factory.teacher(school=other)
+    seed("--wipe", "--yes-really")
+    assert Membership.objects.filter(user=teacher.user, school=other).exists()

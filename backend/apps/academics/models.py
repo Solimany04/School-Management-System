@@ -2,33 +2,34 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
 
-from apps.accounts.models import Role
+from apps.accounts.models import RoleKind
 from apps.core.models import Weekday
 from apps.core.querysets import ScopedQuerySet
 from apps.tenancy.models import TenantModel
 
 
 class SharedQuerySet(ScopedQuerySet):
-    """Reference data every signed-in user may read (grade levels, subject names)."""
+    """Reference data every member of the school may read (grade levels, subject names)."""
 
-    def for_user(self, user):
-        return self
+    def for_user(self, ctx):
+        return self.in_school(ctx)
 
 
-def _class_filter(user, prefix):
+def _class_filter(ctx, prefix):
     """Q for rows whose class (reached via `prefix`) the student/parent belongs to."""
-    if user.role == Role.STUDENT:
-        return Q(**{f"{prefix}students": user.pk})
-    return Q(**{f"{prefix}students__parent": user.pk})
+    if ctx.kind == RoleKind.STUDENT:
+        return Q(**{f"{prefix}students": ctx.user.pk})
+    return Q(**{f"{prefix}students__parent": ctx.user.pk})
 
 
 class LessonQuerySet(ScopedQuerySet):
-    def for_user(self, user):
-        if user.role in (Role.ADMIN, Role.TEACHER):
-            return self  # the timetable is not sensitive; teachers see every class's
-        if user.role in (Role.STUDENT, Role.PARENT):
-            return self.filter(_class_filter(user, "school_class__")).distinct()
-        return self.none()
+    def for_user(self, ctx):
+        qs = self.in_school(ctx)
+        if ctx.kind in (RoleKind.ADMIN, RoleKind.TEACHER):
+            return qs  # the timetable is not sensitive; teachers see every class's
+        if ctx.kind in (RoleKind.STUDENT, RoleKind.PARENT):
+            return qs.filter(_class_filter(ctx, "school_class__")).distinct()
+        return qs.none()
 
     def taught_by(self, user):
         return self.filter(teacher=user.pk)
@@ -43,55 +44,59 @@ class LessonOwnedQuerySet(ScopedQuerySet):
 
     lesson_path = "lesson__"
 
-    def for_user(self, user):
+    def for_user(self, ctx):
+        qs = self.in_school(ctx)
         p = self.lesson_path
-        if user.role == Role.ADMIN:
-            return self
-        if user.role == Role.TEACHER:
-            return self.filter(**{f"{p}teacher": user.pk})
-        if user.role in (Role.STUDENT, Role.PARENT):
-            return self.filter(_class_filter(user, f"{p}school_class__")).distinct()
-        return self.none()
+        if ctx.kind == RoleKind.ADMIN:
+            return qs
+        if ctx.kind == RoleKind.TEACHER:
+            return qs.filter(**{f"{p}teacher": ctx.user.pk})
+        if ctx.kind in (RoleKind.STUDENT, RoleKind.PARENT):
+            return qs.filter(_class_filter(ctx, f"{p}school_class__")).distinct()
+        return qs.none()
 
 
 class ResultQuerySet(ScopedQuerySet):
-    def for_user(self, user):
-        if user.role == Role.ADMIN:
-            return self
-        if user.role == Role.TEACHER:
-            return self.filter(
-                Q(exam__lesson__teacher=user.pk) | Q(assignment__lesson__teacher=user.pk)
+    def for_user(self, ctx):
+        qs = self.in_school(ctx)
+        if ctx.kind == RoleKind.ADMIN:
+            return qs
+        if ctx.kind == RoleKind.TEACHER:
+            return qs.filter(
+                Q(exam__lesson__teacher=ctx.user.pk) | Q(assignment__lesson__teacher=ctx.user.pk)
             )
-        if user.role == Role.STUDENT:
-            return self.filter(student=user.pk)
-        if user.role == Role.PARENT:
-            return self.filter(student__parent=user.pk)
-        return self.none()
+        if ctx.kind == RoleKind.STUDENT:
+            return qs.filter(student=ctx.user.pk)
+        if ctx.kind == RoleKind.PARENT:
+            return qs.filter(student__parent=ctx.user.pk)
+        return qs.none()
 
 
 class AttendanceQuerySet(ScopedQuerySet):
-    def for_user(self, user):
-        if user.role == Role.ADMIN:
-            return self
-        if user.role == Role.TEACHER:
-            return self.filter(lesson__teacher=user.pk)
-        if user.role == Role.STUDENT:
-            return self.filter(student=user.pk)
-        if user.role == Role.PARENT:
-            return self.filter(student__parent=user.pk)
-        return self.none()
+    def for_user(self, ctx):
+        qs = self.in_school(ctx)
+        if ctx.kind == RoleKind.ADMIN:
+            return qs
+        if ctx.kind == RoleKind.TEACHER:
+            return qs.filter(lesson__teacher=ctx.user.pk)
+        if ctx.kind == RoleKind.STUDENT:
+            return qs.filter(student=ctx.user.pk)
+        if ctx.kind == RoleKind.PARENT:
+            return qs.filter(student__parent=ctx.user.pk)
+        return qs.none()
 
 
 class SchoolClassQuerySet(ScopedQuerySet):
-    def for_user(self, user):
-        if user.role in (Role.ADMIN, Role.TEACHER):
-            return self
-        if user.role == Role.STUDENT:
-            return self.filter(students=user.pk)  # profile pk == user pk
-        if user.role == Role.PARENT:
+    def for_user(self, ctx):
+        qs = self.in_school(ctx)
+        if ctx.kind in (RoleKind.ADMIN, RoleKind.TEACHER):
+            return qs
+        if ctx.kind == RoleKind.STUDENT:
+            return qs.filter(students=ctx.user.pk)  # profile pk == user pk
+        if ctx.kind == RoleKind.PARENT:
             # A parent with two children in one class must not see it twice.
-            return self.filter(students__parent=user.pk).distinct()
-        return self.none()
+            return qs.filter(students__parent=ctx.user.pk).distinct()
+        return qs.none()
 
 
 class Grade(TenantModel):

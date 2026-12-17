@@ -7,11 +7,11 @@ from rest_framework import serializers, status, viewsets
 from rest_framework.exceptions import APIException
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
-from apps.accounts.models import Role
-from apps.tenancy.context import current_school
+from apps.accounts.models import RoleKind
+from apps.tenancy.context import current_school, get_context
 from apps.tenancy.models import TenantModel
 
-ALL_ROLES = tuple(Role)
+ALL_ROLES = tuple(RoleKind)
 
 
 class Conflict(APIException):
@@ -21,9 +21,14 @@ class Conflict(APIException):
 
 
 class RolePermission(BasePermission):
-    """Reads need a role in `view.read_roles`, writes a role in `view.write_roles`.
+    """Reads need a kind in `view.read_roles`, writes a kind in `view.write_roles`.
 
-    This is the coarse check (which role may call the endpoint at all). Which ROWS a
+    The "kind" (admin / teacher / student / parent) comes from the caller's ACTIVE
+    MEMBERSHIP, not from the user: the same person can be a teacher in one school and a
+    parent in another. A user with no usable membership (for example a platform admin) has
+    no kind, so every school endpoint answers 403 for them.
+
+    This is the coarse check (which kind may call the endpoint at all). Which ROWS a
     user may touch is decided by the scoped queryset: a row outside it is a 404.
     """
 
@@ -32,17 +37,37 @@ class RolePermission(BasePermission):
         if not (user and user.is_authenticated):
             return False
         roles = view.read_roles if request.method in SAFE_METHODS else view.write_roles
-        return user.role in roles
+        return get_context(request).kind in roles
 
     def has_object_permission(self, request, view, obj):
         # Hook for "teacher may edit only rows of their own lessons" (later PRs).
         if request.method in SAFE_METHODS:
             return True
-        return view.can_write_object(request.user, obj)
+        return view.can_write_object(get_context(request), obj)
+
+
+class SchoolScopedPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
+    """A foreign-key field that only accepts rows of the caller's school.
+
+    A plain PrimaryKeyRelatedField(queryset=Grade.objects.all()) would accept the id of ANY
+    school's grade. Here `get_queryset()` narrows the declared queryset to the school of the
+    request context, so an id from another school is "Invalid pk ... object does not exist":
+    the same answer as for an id that was never used, which never reveals that it exists.
+    DRF calls get_queryset() on every request (not once at import time), which is why the
+    scoping can live here. For teachers and parents (global rows) "of the school" means
+    "has an active membership there"; see `ScopedQuerySet.of_school`.
+    """
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        request = self.context.get("request")
+        if queryset is None or request is None:
+            return queryset
+        return queryset.of_school(get_context(request).school)
 
 
 class ScopedModelViewSet(viewsets.ModelViewSet):
-    """list / retrieve / create / update / partial_update / destroy, role-scoped.
+    """list / retrieve / create / update / partial_update / destroy, school- and role-scoped.
 
     Subclasses set `queryset` (with select_related/prefetch for the list shape),
     `serializer_class`, and optionally `read_roles` / `write_roles`.
@@ -50,15 +75,15 @@ class ScopedModelViewSet(viewsets.ModelViewSet):
 
     permission_classes = [RolePermission]
     read_roles = ALL_ROLES
-    write_roles = (Role.ADMIN,)
+    write_roles = (RoleKind.ADMIN,)
 
     def get_queryset(self):
         qs = super().get_queryset()
         if getattr(self, "swagger_fake_view", False):  # drf-spectacular building the schema
             return qs.none()
-        return qs.for_user(self.request.user)
+        return qs.for_user(get_context(self.request))
 
-    def can_write_object(self, user, obj):
+    def can_write_object(self, ctx, obj):
         return True
 
     def perform_create(self, serializer):

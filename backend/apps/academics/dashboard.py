@@ -10,10 +10,12 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import RoleKind
 from apps.core.api import ALL_ROLES, RolePermission
 from apps.core.models import Weekday, week_start
 from apps.people.models import Student
+from apps.tenancy.context import get_context, kind_for
+from apps.tenancy.models import Membership
 
 from .models import Attendance
 
@@ -22,19 +24,32 @@ WEEKDAY_NAMES = [day.label[:3] for day in Weekday]  # Sun..Thu
 
 class DashboardView(APIView):
     permission_classes = [RolePermission]
-    read_roles = (Role.ADMIN,)
+    read_roles = (RoleKind.ADMIN,)
 
 
 @extend_schema(
     tags=["dashboard"],
-    responses=inline_serializer("RoleCounts", {r.value: serializers.IntegerField() for r in Role}),
+    responses=inline_serializer(
+        "RoleCounts", {r.value: serializers.IntegerField() for r in RoleKind}
+    ),
 )
 class RoleCountsView(DashboardView):
-    """Active users per role (admin dashboard cards)."""
+    """Active people of this school per kind (admin dashboard cards)."""
 
     def get(self, request):
-        rows = User.objects.filter(is_active=True).values("role").annotate(n=Count("id"))
-        counts = {role.value: 0 for role in Role} | {r["role"]: r["n"] for r in rows}
+        # Count memberships, not users: the same person can be a member of several schools.
+        rows = (
+            Membership.objects.filter(
+                school=get_context(request).school, is_active=True, user__is_active=True
+            )
+            .values("role__portal", "role__reach")
+            .annotate(n=Count("user", distinct=True))
+        )
+        counts = {kind.value: 0 for kind in RoleKind}
+        for row in rows:
+            kind = kind_for(row["role__portal"], row["role__reach"])
+            if kind is not None:  # roles with a reach that is not implemented yet have no card
+                counts[kind] += row["n"]
         return Response(counts)
 
 
@@ -46,7 +61,7 @@ class RoleCountsView(DashboardView):
 )
 class GenderCountsView(DashboardView):
     def get(self, request):
-        counts = Student.objects.active().aggregate(
+        counts = Student.objects.of_school(get_context(request).school).aggregate(
             boys=Count("pk", filter=Q(sex="MALE")), girls=Count("pk", filter=Q(sex="FEMALE"))
         )
         return Response(counts)
@@ -73,7 +88,7 @@ class WeeklyAttendanceView(DashboardView):
     def get(self, request):
         sunday = week_start(localdate())
         rows = (
-            Attendance.objects.for_user(request.user)
+            Attendance.objects.for_user(get_context(request))
             .filter(date__range=(sunday, sunday + timedelta(days=len(Weekday) - 1)))
             .values("date")
             # n_ prefix: an annotation named "present" would shadow the model field.

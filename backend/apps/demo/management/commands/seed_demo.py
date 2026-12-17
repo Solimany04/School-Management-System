@@ -37,8 +37,8 @@ from apps.communication.models import Announcement, Event
 from apps.core.models import Weekday, school_weekday, week_start
 from apps.demo.plan import FULL, SMALL, Plan, build_plan
 from apps.people.models import Parent, Student, Teacher
-from apps.people.services import create_parent, create_student, create_teacher
-from apps.tenancy.models import School
+from apps.people.services import add_membership, create_parent, create_student, create_teacher
+from apps.tenancy.models import Membership, School
 from apps.tenancy.services import create_school
 
 SCHOOL_SLUG = "demo-a"
@@ -51,7 +51,7 @@ LOGINS = [
     ("parent1", "parent"),
 ]
 MODELS = [
-    User, Grade, Subject, SchoolClass, Teacher, Parent, Student, Lesson,
+    User, Membership, Grade, Subject, SchoolClass, Teacher, Parent, Student, Lesson,
     Exam, Assignment, Result, Attendance, Event, Announcement,
 ]  # fmt: skip
 WEEKDAY_INDEX = {d.value: i for i, d in enumerate(Weekday)}
@@ -114,6 +114,7 @@ class Command(BaseCommand):
     def _reset(self, plan: Plan) -> None:
         """Delete only rows named in the plan. Order matters: PROTECT blocks deleting a parent
         or class while students exist, and a teacher while lessons exist."""
+        # Deleting a User also deletes their memberships (CASCADE); School and Role rows stay.
         users = User.objects.filter
         users(username__in=[p.username for p in plan.students]).delete()  # cascades profiles
         users(username__in=[p.username for p in plan.parents]).delete()
@@ -141,15 +142,26 @@ class Command(BaseCommand):
         owner's own account) are kept. Order: students and parents before classes (PROTECT),
         classes before teachers (lessons), then the rest.
         """
-        User.objects.filter(role="student").delete()  # cascades profiles, results, attendance
-        User.objects.filter(role="parent").delete()  # after their children (PROTECT)
-        SchoolClass.objects.all().delete()  # cascades lessons, exams, assignments, attendance
-        Event.objects.all().delete()
-        Announcement.objects.all().delete()
+        school = self.school
+        students = User.objects.filter(pk__in=Student.objects.filter(school=school).values("pk"))
+        students.delete()  # cascades profiles, results, attendance, memberships
+        # After their children (PROTECT); a parent whose children are in another school stays.
+        User.objects.filter(memberships__school=school, memberships__role__code="guardian").exclude(
+            pk__in=Student.objects.values("parent")
+        ).delete()
+        SchoolClass.objects.filter(school=school).delete()  # cascades lessons, exams, ...
+        Event.objects.filter(school=school).delete()
+        Announcement.objects.filter(school=school).delete()
+        # Everyone else who belongs to this school (teachers, demo admins, ...) goes, except
+        # superusers that are not demo logins (the owner), platform admins, and people who
+        # also belong to another school.
         keep = User.objects.filter(is_superuser=True).exclude(username__in=plan.admins)
-        User.objects.exclude(pk__in=keep).delete()  # teachers, demo admins, any other account
-        Subject.objects.all().delete()
-        Grade.objects.all().delete()
+        elsewhere = Membership.objects.exclude(school=school).values("user")
+        User.objects.filter(memberships__school=school).exclude(pk__in=keep).exclude(
+            is_platform_admin=True
+        ).exclude(pk__in=elsewhere).delete()
+        Subject.objects.filter(school=school).delete()
+        Grade.objects.filter(school=school).delete()
 
     # ---- seed -----------------------------------------------------------------------------
 
@@ -158,6 +170,7 @@ class Command(BaseCommand):
         self._admins(plan)
         subjects = self._subjects_grades_classes(plan)
         self._people(plan, subjects)
+        self._top_up_memberships(plan)
         self._lessons(plan, subjects)
         self._work_and_results(plan, today, rng)
         self._attendance(plan, today, rng)
@@ -169,9 +182,25 @@ class Command(BaseCommand):
 
     def _admins(self, plan: Plan) -> None:
         for username in plan.admins:
-            if not User.objects.filter(username=username).exists():
+            user = User.objects.filter(username=username).first()
+            if user is None:
                 # Superuser so the demo admin can also open the Django admin site.
-                User.objects.create_superuser(username, f"{username}@example.com", password=None)
+                user = User.objects.create_superuser(
+                    username, f"{username}@example.com", password=None
+                )
+            self._ensure_membership(user, "manager")
+
+    def _ensure_membership(self, user: User, role_code: str) -> None:
+        """Make sure `user` is an active member of the demo school with that default role.
+
+        Newly created people already got theirs from the services; this tops up people from
+        an earlier run (for example demo users that existed before memberships did).
+        """
+        has = Membership.objects.filter(
+            user=user, school=self.school, role__code=role_code, is_active=True
+        )
+        if not has.exists():
+            add_membership(user, self.school, role_code)
 
     def _subjects_grades_classes(self, plan: Plan) -> dict:
         # get_or_create returns (object, created). Small tables: full_clean() each new row.
@@ -208,13 +237,15 @@ class Command(BaseCommand):
         for p in plan.parents:
             if p.username not in existing:
                 create_parent(
-                    username=p.username, first_name=p.first_name, last_name=p.last_name,
+                    school=self.school, username=p.username,
+                    first_name=p.first_name, last_name=p.last_name,
                     email=p.email, phone=p.phone, address=p.address, **common,
                 )  # fmt: skip
         for p in plan.teachers:
             if p.username not in existing:
                 create_teacher(
-                    username=p.username, first_name=p.first_name, last_name=p.last_name,
+                    school=self.school, username=p.username,
+                    first_name=p.first_name, last_name=p.last_name,
                     email=p.email, phone=p.phone, address=p.address, blood_type=p.blood_type,
                     sex=p.sex, birthday=p.birthday, subject_ids=[subjects[p.subject].pk], **common,
                 )  # fmt: skip
@@ -237,11 +268,26 @@ class Command(BaseCommand):
         for p in plan.students:
             if p.username not in existing:
                 create_student(
-                    username=p.username, first_name=p.first_name, last_name=p.last_name,
+                    school=self.school, username=p.username,
+                    first_name=p.first_name, last_name=p.last_name,
                     email=p.email, phone=p.phone, address=p.address, blood_type=p.blood_type,
                     sex=p.sex, birthday=p.birthday, parent_id=parent_pk[p.parent],
-                    class_id=self._classes[p.school_class].pk, school=self.school, **common,
+                    class_id=self._classes[p.school_class].pk, **common,
                 )  # fmt: skip
+
+    def _top_up_memberships(self, plan: Plan) -> None:
+        groups = [
+            ("teacher", [p.username for p in plan.teachers]),
+            ("guardian", [p.username for p in plan.parents]),
+            ("student", [p.username for p in plan.students]),
+        ]
+        for code, usernames in groups:
+            # One query for who already has it, so a full seed does not ask once per person.
+            have = Membership.objects.filter(
+                school=self.school, role__code=code, is_active=True, user__username__in=usernames
+            ).values("user__username")
+            for user in User.objects.filter(username__in=usernames).exclude(username__in=have):
+                add_membership(user, self.school, code)
 
     def _lessons(self, plan: Plan, subjects: dict) -> None:
         teachers = {

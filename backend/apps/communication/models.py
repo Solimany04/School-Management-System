@@ -1,7 +1,7 @@
 from django.db import models
 from django.db.models import F, Q
 
-from apps.accounts.models import Role
+from apps.accounts.models import RoleKind
 from apps.core.querysets import ScopedQuerySet
 from apps.tenancy.models import TenantModel
 
@@ -9,20 +9,22 @@ from apps.tenancy.models import TenantModel
 class ClassNoticeQuerySet(ScopedQuerySet):
     """Events and announcements: school-wide rows (no class) plus the user's classes."""
 
-    def for_user(self, user):
-        if user.role == Role.ADMIN:
-            return self
+    def for_user(self, ctx):
+        qs = self.in_school(ctx)
+        if ctx.kind == RoleKind.ADMIN:
+            return qs
         school_wide = Q(school_class__isnull=True)
-        if user.role == Role.TEACHER:
+        user = ctx.user
+        if ctx.kind == RoleKind.TEACHER:
             mine = Q(school_class__lessons__teacher=user.pk) | Q(school_class__supervisor=user.pk)
-        elif user.role == Role.STUDENT:
+        elif ctx.kind == RoleKind.STUDENT:
             mine = Q(school_class__students=user.pk)
-        elif user.role == Role.PARENT:
+        elif ctx.kind == RoleKind.PARENT:
             mine = Q(school_class__students__parent=user.pk)
         else:
-            return self.none()
+            return qs.none()
         # distinct(): joining through lessons/students can repeat a row.
-        return self.filter(school_wide | mine).distinct()
+        return qs.filter(school_wide | mine).distinct()
 
 
 class Event(TenantModel):

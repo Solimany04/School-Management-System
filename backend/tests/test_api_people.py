@@ -111,7 +111,8 @@ def test_admin_creates_teacher_with_subjects(people, client_for, factory):
     assert "password" not in data
     assert data["name"] == "Mona" and data["subjectIds"] == [subject.pk]
     teacher = Teacher.objects.get(pk=data["id"])
-    assert teacher.user.role == "teacher" and teacher.user.check_password(PASSWORD)
+    assert teacher.user.memberships.get().role.code == "teacher"
+    assert teacher.user.check_password(PASSWORD)
     assert teacher.phone is None  # "" stored as NULL so many teachers can omit it
 
 

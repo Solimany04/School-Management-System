@@ -6,7 +6,6 @@ import pytest
 from django.core.exceptions import ValidationError
 
 from apps.academics.models import Attendance, Result
-from apps.people.models import Parent, Student, Teacher
 
 
 def test_lesson_overlap_same_class(factory):
@@ -80,20 +79,6 @@ def test_result_student_must_be_in_lesson_class(factory):
         Result(school=student.school, score=80, student=student, exam=other).full_clean()
     with pytest.raises(ValidationError):  # clean() also reports "neither set"
         Result(school=student.school, score=80, student=student).full_clean()
-
-
-def test_profile_role_must_match_user(make_user):
-    student_user = make_user("student", username="s")
-    teacher_user = make_user("teacher", username="t")
-    parent_user = make_user("parent", username="p")
-    with pytest.raises(ValidationError) as exc:
-        Parent(user=teacher_user, phone="1", address="x").full_clean()
-    assert "user" in exc.value.message_dict
-    with pytest.raises(ValidationError):
-        Teacher(user=student_user, address="x", blood_type="A+", sex="MALE",
-                birthday=date(1980, 1, 1)).full_clean()  # fmt: skip
-    with pytest.raises(ValidationError):
-        Student(user=parent_user).full_clean()
 
 
 def test_student_grade_comes_from_class(factory):
