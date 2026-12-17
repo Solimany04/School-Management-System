@@ -1,5 +1,7 @@
 from django.db import transaction
 
+from apps.people.services import create_manager
+
 from .models import Role, School, SchoolSettings
 
 # (code, name, portal, reach). The four roles every school starts with.
@@ -34,3 +36,15 @@ def create_school(slug: str, name: dict, **fields) -> School:
         SchoolSettings.objects.create(school=school)
         seed_default_roles(school)
         return school
+
+
+def create_school_with_manager(slug: str, name: dict, manager: dict, **fields):
+    """A new school and its first manager, together: either both exist afterwards or neither.
+
+    `manager` holds the keyword arguments of `people.services.create_manager`. Returns
+    `(school, manager_user)`. The nested `atomic()` blocks are savepoints, so this is also safe
+    to call from inside a request that is already in a transaction.
+    """
+    with transaction.atomic():
+        school = create_school(slug=slug, name=name, **fields)
+        return school, create_manager(school=school, **manager)

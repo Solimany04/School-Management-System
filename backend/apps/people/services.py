@@ -31,6 +31,17 @@ def _create_user(
     return user
 
 
+def create_manager(
+    *, school, username: str, password: str, first_name: str, last_name: str, email: str = ""
+) -> User:
+    """A school manager is a plain User with a "manager" membership: there is no profile row."""
+    with transaction.atomic():
+        return _create_user(
+            school=school, role_code="manager", username=username, password=password,
+            first_name=first_name, last_name=last_name, email=email,
+        )  # fmt: skip
+
+
 def add_membership(user: User, school, role_code: str) -> Membership:
     """Make `user` a member of `school` with the school's default role `role_code`."""
     role = Role.objects.get(school=school, code=role_code)
