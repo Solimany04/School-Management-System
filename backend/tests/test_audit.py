@@ -1,6 +1,7 @@
 """The audit log: what gets written, what never leaks into it, who may read it, and that it
 cannot be changed afterwards."""
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -318,6 +319,133 @@ def test_only_nulling_the_links_is_allowed_not_setting_them(users, row):
     with pytest.raises(DatabaseError, match="append-only"), transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute("UPDATE audit_auditlog SET actor_user_id = %s", [users["admin"].pk])
+
+
+# ---------------------------------------------------------------------------------- read API
+
+
+@pytest.fixture
+def two_schools(users, school, school_b, make_user):
+    """School A (from `users`) and school B, each with a manager and one audit row."""
+    admin_b = make_user("admin", username="admin_b", school=school_b)
+    record(None, "create", school=school, actor_label="a-seed", target=None)
+    record(None, "update", school=school_b, actor_label="b-seed")
+    record(None, "auth.login", school=None, actor_label="platform-seed")
+    return admin_b
+
+
+def labels(res):
+    assert res.status_code == 200, res.content
+    return {r["actor"]["label"] for r in res.json()["results"]}
+
+
+def test_a_manager_sees_only_their_own_schools_rows(two_schools, users, client_for):
+    assert labels(client_for(users["admin"]).get("/api/audit-log/")) == {"a-seed"}
+    assert labels(client_for(two_schools).get("/api/audit-log/")) == {"b-seed"}
+
+
+def test_the_row_shape_is_camel_case(users, school, client_for, admin):
+    record(None, "update", school=school, actor=admin, before={"a": 1}, after={"a": 2})
+    (item,) = client_for(admin).get("/api/audit-log/").json()["results"]
+    assert set(item) == {
+        "id", "at", "schoolId", "action", "targetType", "targetId", "targetLabel", "actor",
+        "actingAsMembershipId", "before", "after", "ip", "requestId",
+    }  # fmt: skip
+    assert item["actor"] == {"id": admin.pk, "label": "admin1"}
+    assert item["before"] == {"a": 1} and item["schoolId"] == school.pk
+
+
+@pytest.mark.parametrize("kind", ["teacher", "student", "parent"])
+def test_other_kinds_are_forbidden(users, kind, client_for, school):
+    row = record(None, "create", school=school)
+    client = client_for(users[kind])
+    assert client.get("/api/audit-log/").status_code == 403
+    assert client.get(f"/api/audit-log/{row.pk}/").status_code == 403
+
+
+def test_the_endpoint_is_read_only_and_anonymous_is_refused(admin, client_for, school, api):
+    # 403 or 405: write_roles is empty so the permission check answers before the router does.
+    row = record(None, "create", school=school)
+    client = client_for(admin)
+    assert client.post("/api/audit-log/", {}, format="json").status_code in (403, 405)
+    assert client.delete(f"/api/audit-log/{row.pk}/").status_code in (403, 405)
+    assert client.patch(f"/api/audit-log/{row.pk}/", {}, format="json").status_code in (403, 405)
+    assert api.get("/api/audit-log/").status_code in (401, 403)
+
+
+def test_a_row_of_another_school_is_a_404_not_a_403(two_schools, users, client_for):
+    foreign = AuditLog.objects.get(actor_label="b-seed")
+    assert client_for(users["admin"]).get(f"/api/audit-log/{foreign.pk}/").status_code == 404
+
+
+def test_filters(admin, school, client_for):
+    client = client_for(admin)
+    other = User.objects.create_user(username="someone", password=PASSWORD)
+    record(None, "create", school=school, actor=admin, target=None)
+    # `at` is an ordinary column on insert, so an old row is just created with an old date.
+    AuditLog.objects.create(
+        school=school, actor_user=other, actor_label="someone", action="update",
+        at=datetime(2026, 1, 15, 10, tzinfo=UTC),
+    )  # fmt: skip
+
+    def actions(**params):
+        return {r["action"] for r in client.get("/api/audit-log/", params).json()["results"]}
+
+    assert actions(action="update") == {"update"}
+    assert actions(actor=other.pk) == {"update"}
+    assert actions(actor=admin.pk) == {"create"}
+    assert actions(dateTo="2026-02-01") == {"update"}
+    assert actions(dateFrom="2026-02-01") == {"create"}
+    assert actions(dateFrom="2026-01-15", dateTo="2026-01-15") == {"update"}
+    # Rows are newest first.
+    newest_first = [r["action"] for r in client.get("/api/audit-log/").json()["results"]]
+    assert newest_first == ["create", "update"]
+
+
+def test_filter_by_target(admin, factory, client_for):
+    grade = factory.grade(level=2)
+    client = client_for(admin)
+    client.patch(f"/api/grades/{grade.pk}/", {"level": 8}, format="json")
+    client.post("/api/subjects/", {"name": "Math"}, format="json")
+    res = client.get("/api/audit-log/", {"targetType": "academics.grade", "targetId": grade.pk})
+    assert [r["action"] for r in res.json()["results"]] == ["update"]
+
+
+def test_the_list_is_paginated(admin, school, client_for):
+    for _ in range(12):
+        record(None, "create", school=school)
+    data = client_for(admin).get("/api/audit-log/").json()
+    assert data["count"] == 12 and len(data["results"]) == 10
+
+
+# ----------------------------------------------------------------------------- platform API
+
+
+def test_platform_admin_sees_every_school_and_the_platform_rows(
+    two_schools, platform_admin, client_for
+):
+    res = client_for(platform_admin).get("/api/platform/audit-log/")
+    assert labels(res) == {"a-seed", "b-seed", "platform-seed"}
+
+
+def test_platform_admin_filters_by_school_id_or_slug(
+    two_schools, platform_admin, school, school_b, client_for
+):
+    client = client_for(platform_admin)
+    by_id = client.get("/api/platform/audit-log/", {"school": school_b.pk})
+    by_slug = client.get("/api/platform/audit-log/", {"school": "school-a"})
+    assert labels(by_id) == {"b-seed"} and labels(by_slug) == {"a-seed"}
+
+
+@pytest.mark.parametrize("kind", ["admin", "teacher", "student", "parent"])
+def test_everyone_else_is_forbidden_on_the_platform_endpoint(users, kind, client_for):
+    assert client_for(users[kind]).get("/api/platform/audit-log/").status_code == 403
+
+
+def test_a_platform_admin_has_no_school_so_the_school_endpoint_refuses_them(
+    platform_admin, client_for
+):
+    assert client_for(platform_admin).get("/api/audit-log/").status_code == 403
 
 
 # --------------------------------------------------------------------------- query counts

@@ -14,6 +14,8 @@ from django.urls import Resolver404, URLPattern, URLResolver, get_resolver, reso
 from rest_framework import serializers
 
 from apps.accounts.models import RoleKind
+from apps.audit.models import AuditLog
+from apps.audit.services import record
 from apps.core.api import SchoolScopedPrimaryKeyRelatedField
 from apps.core.models import week_start
 from apps.people.models import Parent, Teacher
@@ -60,6 +62,10 @@ def build_school(factory, make_user, school, tag):
             title="A", description="-", date=when, school_class=school_class, **s
         ),
         wide_announcement=factory.announcement(title="B", description="-", date=when, **s),
+        audit_log=[
+            record(None, "create", school=school, actor_label=f"seed-{tag}"),
+            record(None, "auth.login", school=school, actor_label=f"seed-{tag}"),
+        ],
         users={
             "admin": make_user("admin", username=f"admin_{tag}", school=school),
             "teacher": teacher.user,
@@ -123,7 +129,7 @@ DASHBOARD = {url: cls for url, cls in ENDPOINTS.items() if not hasattr(cls, "que
 
 def other_school_ids(model, school_b) -> set[int]:
     """Every id of `model` that belongs to school B (and to no other school)."""
-    if issubclass(model, TenantModel):
+    if issubclass(model, TenantModel) or model is AuditLog:  # the log's school is nullable
         return set(model.objects.filter(school=school_b).values_list("pk", flat=True))
     # Teachers and parents are global rows: they "belong" to the schools they have memberships in.
     return set(
