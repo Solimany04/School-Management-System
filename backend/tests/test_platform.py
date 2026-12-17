@@ -45,6 +45,8 @@ def new_school_body(**overrides):
 PLATFORM_URLS = [
     "/api/platform/schools/",
     "/api/platform/schools/1/",
+    "/api/platform/permission-requests/",
+    "/api/platform/permission-requests/1/",
     "/api/platform/audit-log/",
 ]
 
@@ -57,6 +59,8 @@ def test_school_users_get_403_on_every_platform_route(kind, users, client_for):
     assert (
         client.post("/api/platform/schools/", new_school_body(), format="json").status_code == 403
     )
+    assert client.post("/api/platform/permission-requests/1/approve/").status_code == 403
+    assert client.post("/api/platform/permission-requests/1/execute/").status_code == 403
 
 
 def test_anonymous_gets_401_or_403_on_every_platform_route(api):
@@ -68,6 +72,7 @@ def test_anonymous_gets_401_or_403_on_every_platform_route(api):
 def test_a_platform_admin_gets_403_on_school_routes(platform_admin, client_for):
     client = client_for(platform_admin)
     assert client.get("/api/grades/").status_code == 403
+    assert client.get("/api/permission-requests/").status_code == 403
 
 
 def test_me_reports_role_platform(platform_admin, client_for):
