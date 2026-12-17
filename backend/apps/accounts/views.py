@@ -3,15 +3,21 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from drf_spectacular.utils import OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import serializers, status
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from apps.tenancy.context import get_context
+from apps.tenancy.context import activate_membership, get_context, valid_memberships
 
-from .serializers import LoginSerializer, RoleTokenObtainPairSerializer, UserSerializer
+from .serializers import (
+    ActAsSerializer,
+    LoginSerializer,
+    RoleTokenObtainPairSerializer,
+    UserSerializer,
+)
 
 Detail = inline_serializer("Detail", {"detail": serializers.CharField()})
 
@@ -66,6 +72,32 @@ class MeView(APIView):
 
     @extend_schema(responses=UserSerializer, summary="The current user")
     def get(self, request):
+        return Response(UserSerializer(request.user, context={"request": request}).data)
+
+
+class ActAsView(APIView):
+    """Switch the active school for this browser session."""
+
+    permission_classes = [IsAuthenticated]
+    # Sessions only: a JWT's school is fixed in the token (get a new token to switch).
+    # SessionAuthentication also enforces CSRF on this POST, like every other session write.
+    authentication_classes = [SessionAuthentication]
+
+    @extend_schema(
+        request=ActAsSerializer,
+        responses={200: UserSerializer, 400: Detail},
+        summary="Act as another of your memberships (switch school)",
+    )
+    def post(self, request):
+        data = ActAsSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        wanted = data.validated_data["membershipId"]
+        membership = next((m for m in valid_memberships(request.user) if m.pk == wanted), None)
+        if membership is None:  # not yours / ended / suspended / unknown: one generic answer
+            return Response(
+                {"detail": "That membership is not available."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        activate_membership(request, membership)
         return Response(UserSerializer(request.user, context={"request": request}).data)
 
 

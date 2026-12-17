@@ -1,5 +1,7 @@
+from django.contrib.auth.models import update_last_login
 from rest_framework import serializers
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenObtainSerializer
+from rest_framework_simplejwt.settings import api_settings
 
 from apps.tenancy.context import get_context, kind_for, valid_memberships
 
@@ -83,13 +85,40 @@ class LoginSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False)
 
 
+class ActAsSerializer(serializers.Serializer):
+    membershipId = serializers.IntegerField()
+
+
 class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
+    """Login for services. Optional `membershipId` picks the school; default = the first one."""
+
+    membershipId = serializers.IntegerField(required=False, write_only=True)
+
     @classmethod
-    def get_token(cls, user):
+    def get_token(cls, user, membership=None):
         token = super().get_token(user)
-        # Extra claim: services can read the kind of the user's first membership without a DB
-        # hit. It is only a hint; every request re-validates the membership (tenancy.context).
-        valid = valid_memberships(user)
-        kind = kind_for(valid[0].role.portal, valid[0].role.reach) if valid else None
+        # Extra claims: services can read the school and kind without a DB hit. They are only
+        # hints; every request re-validates the membership (see tenancy.context).
+        token["membership_id"] = membership.pk if membership else None
+        kind = None
+        if membership:
+            kind = kind_for(membership.role.portal, membership.role.reach)
         token["role"] = str(kind) if kind else (PLATFORM_ROLE if user.is_platform_admin else None)
         return token
+
+    def validate(self, attrs):
+        membership_id = attrs.pop("membershipId", None)
+        # Skip TokenObtainPairSerializer.validate (it would build a token for the user alone):
+        # TokenObtainSerializer.validate only checks username + password and sets self.user.
+        TokenObtainSerializer.validate(self, attrs)
+        valid = valid_memberships(self.user)
+        if membership_id is None:
+            membership = valid[0] if valid else None
+        else:
+            membership = next((m for m in valid if m.pk == membership_id), None)
+            if membership is None:  # someone else's, ended, suspended or unknown: same answer
+                raise serializers.ValidationError({"membershipId": ["Invalid membership."]})
+        refresh = self.get_token(self.user, membership)
+        if api_settings.UPDATE_LAST_LOGIN:
+            update_last_login(None, self.user)
+        return {"refresh": str(refresh), "access": str(refresh.access_token)}
