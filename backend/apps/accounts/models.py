@@ -30,6 +30,7 @@ class User(AbstractUser):
     # AbstractUser already gives username, password, names, email, is_active/is_staff,
     # date_joined and last_login. We only add what is specific to this project.
     role = models.CharField(max_length=10, choices=Role, db_index=True)  # no default on purpose
+    is_platform_admin = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)  # set on every save(); costs one column
 
     objects = AccountManager()
