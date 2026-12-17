@@ -227,6 +227,11 @@ SPECTACULAR_SETTINGS = {
     "VERSION": __version__,
     "SERVE_INCLUDE_SCHEMA": False,  # don't list the schema endpoint inside itself
     # Document both auth schemes: the session cookie and the JWT bearer header.
+    # School.Status and PermissionRequest.Status are both called "status"; give them clear names.
+    "ENUM_NAME_OVERRIDES": {
+        "SchoolStatusEnum": "apps.tenancy.models.School.Status",
+        "PermissionRequestStatusEnum": "apps.tenancy.models.PermissionRequest.Status",
+    },
     "SECURITY": [{"cookieAuth": []}, {"jwtAuth": []}],
     "APPEND_COMPONENTS": {
         "securitySchemes": {

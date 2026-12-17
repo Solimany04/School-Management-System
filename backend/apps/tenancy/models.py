@@ -10,7 +10,9 @@ from django.db import models
 from django.db.models import ProtectedError, Q
 from django.utils import timezone
 
+from apps.accounts.models import RoleKind
 from apps.core.models import TimeStampedModel
+from apps.core.querysets import ScopedQuerySet
 
 
 class School(TimeStampedModel):
@@ -241,3 +243,83 @@ class Membership(TenantModel):
 
     def __str__(self):
         return f"{self.user_id} in {self.school_id} as {self.role_id}"
+
+
+class PermissionRequestQuerySet(ScopedQuerySet):
+    def for_user(self, ctx):
+        # Only a manager files and reads requests, and only their own school's.
+        if ctx.kind != RoleKind.ADMIN:
+            return self.none()
+        return self.in_school(ctx)
+
+
+class PermissionRequest(TenantModel):
+    """A manager asks the platform admin to do something they may not do themselves.
+
+    Life cycle: pending -> approved -> done, or pending -> rejected. The platform admin never
+    changes data inside a school on their own: they carry out an APPROVED request, and every
+    step is audit-logged. What can be asked for is the registry in `apps.tenancy.actions`
+    (`action_type` is a plain text column so adding a type needs no migration).
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        DONE = "done", "Done"
+
+    # PROTECT: the history of who asked must outlive any attempt to delete a membership.
+    requested_by = models.ForeignKey(
+        Membership, on_delete=models.PROTECT, related_name="permission_requests"
+    )
+    action_type = models.CharField(max_length=50)
+    target = models.JSONField(default=dict)  # what to act on, e.g. {"userId": 12}
+    reason = models.TextField()
+    status = models.CharField(max_length=10, choices=Status, default=Status.PENDING)
+
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_note = models.TextField(blank=True)  # required when rejecting
+
+    executed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    executed_at = models.DateTimeField(null=True, blank=True)
+    # What the action reports back, e.g. {"userId": 12}. NEVER a password or any secret: the
+    # one-time secret is returned in the execute response and stored nowhere.
+    result = models.JSONField(null=True, blank=True)
+
+    objects = PermissionRequestQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["status", "created_at"], name="permreq_status_created_idx")]
+        constraints = [
+            models.CheckConstraint(condition=~Q(reason=""), name="permreq_reason_not_blank"),
+            # Pending means nobody has decided yet; every other state has a decision.
+            models.CheckConstraint(
+                condition=(
+                    Q(status="pending", decided_at__isnull=True, decided_by__isnull=True)
+                    | (~Q(status="pending") & Q(decided_at__isnull=False, decided_by__isnull=False))
+                ),
+                name="permreq_decision_matches_status",
+            ),
+            # Rejecting needs a written reason.
+            models.CheckConstraint(
+                condition=~Q(status="rejected") | ~Q(decision_note=""),
+                name="permreq_rejection_has_note",
+            ),
+            # Only a finished request has an execution record.
+            models.CheckConstraint(
+                condition=(
+                    Q(status="done", executed_at__isnull=False, executed_by__isnull=False)
+                    | (~Q(status="done") & Q(executed_at__isnull=True, executed_by__isnull=True))
+                ),
+                name="permreq_execution_matches_status",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.action_type} #{self.pk} ({self.status})"
