@@ -60,6 +60,7 @@ INSTALLED_APPS = [
 
 # Middleware = functions wrapping every request/response, run in this order.
 MIDDLEWARE = [
+    "apps.core.middleware.RequestIdMiddleware",  # first, so every response carries X-Request-ID
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",  # static files; keep right after Security
     "django.contrib.sessions.middleware.SessionMiddleware",
