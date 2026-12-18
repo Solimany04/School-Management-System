@@ -9,6 +9,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from apps.tenancy.context import get_context
+
 from .serializers import LoginSerializer, RoleTokenObtainPairSerializer, UserSerializer
 
 Detail = inline_serializer("Detail", {"detail": serializers.CharField()})
@@ -47,7 +49,9 @@ class LoginView(APIView):
                 {"detail": "Invalid username or password."}, status=status.HTTP_400_BAD_REQUEST
             )
         login(request, user)  # creates the session and rotates the CSRF token
-        return Response(UserSerializer(user).data)
+        # get_context picks the user's first valid membership and stores it in the session.
+        get_context(request)
+        return Response(UserSerializer(user, context={"request": request}).data)
 
 
 class LogoutView(APIView):
@@ -62,7 +66,7 @@ class MeView(APIView):
 
     @extend_schema(responses=UserSerializer, summary="The current user")
     def get(self, request):
-        return Response(UserSerializer(request.user).data)
+        return Response(UserSerializer(request.user, context={"request": request}).data)
 
 
 class RoleTokenObtainPairView(TokenObtainPairView):

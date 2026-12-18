@@ -2,14 +2,14 @@ from rest_framework import serializers
 
 from apps.academics.models import SchoolClass
 from apps.academics.serializers import ClassNameSerializer
-from apps.core.api import CleanModelSerializer
+from apps.core.api import CleanModelSerializer, SchoolScopedPrimaryKeyRelatedField
 
 from .models import Announcement, Event
 
 
 class _ClassNoticeSerializer(CleanModelSerializer):
     # null classId = school-wide
-    classId = serializers.PrimaryKeyRelatedField(
+    classId = SchoolScopedPrimaryKeyRelatedField(
         source="school_class", queryset=SchoolClass.objects.all(), allow_null=True, required=False
     )
 

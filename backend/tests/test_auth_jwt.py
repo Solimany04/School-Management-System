@@ -1,10 +1,10 @@
 import pytest
 from rest_framework_simplejwt.tokens import AccessToken
 
-from apps.accounts.models import Role
+from apps.accounts.models import RoleKind
 from tests.conftest import PASSWORD
 
-ROLES = [r.value for r in Role]
+ROLES = [r.value for r in RoleKind]
 
 
 def obtain(api, role):

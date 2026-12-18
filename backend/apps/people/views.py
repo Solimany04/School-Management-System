@@ -5,9 +5,11 @@ from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from apps.academics.models import SchoolClass, Subject
 from apps.academics.views import STAFF, LookupView
-from apps.accounts.models import Role
+from apps.accounts.models import RoleKind
 from apps.core.api import ScopedModelViewSet
+from apps.tenancy.context import current_school, get_context
 
 from . import services
 from .filters import StudentFilter, TeacherFilter
@@ -32,23 +34,32 @@ class PersonViewSet(ScopedModelViewSet):
     ordering_fields = ["created_at"]
 
     def perform_destroy(self, instance):
-        services.deactivate_person(instance)
+        services.deactivate_person(instance, current_school(self.request))
 
 
 class TeacherViewSet(PersonViewSet):
-    queryset = Teacher.objects.select_related("user").prefetch_related("subjects", "classes")
+    queryset = Teacher.objects.select_related("user")
     serializer_class = TeacherSerializer
     filterset_class = TeacherFilter
     read_roles = STAFF
 
     def get_queryset(self):
         qs = super().get_queryset()
+        if getattr(self, "swagger_fake_view", False):
+            return qs
+        # A teacher is a global row: one who works in two schools has subjects, classes and
+        # lessons in both. Only show (and count) the ones of the school being asked about.
+        school = get_context(self.request).school
+        qs = qs.prefetch_related(
+            Prefetch("subjects", queryset=Subject.objects.filter(school=school)),
+            Prefetch("classes", queryset=SchoolClass.objects.filter(school=school)),
+        )
         if self.action == "retrieve":
             # distinct=True: joining three relations multiplies rows; count each once.
             qs = qs.annotate(
-                subject_count=Count("subjects", distinct=True),
-                lesson_count=Count("lessons", distinct=True),
-                class_count=Count("classes", distinct=True),
+                subject_count=Count("subjects", filter=Q(subjects__school=school), distinct=True),
+                lesson_count=Count("lessons", filter=Q(lessons__school=school), distinct=True),
+                class_count=Count("classes", filter=Q(classes__school=school), distinct=True),
             )
         return qs
 
@@ -70,9 +81,10 @@ class StudentViewSet(PersonViewSet):
         if self.action == "classmates":
             # Not for_user(): a student's normal scope is only themselves. This is the
             # one place they see others, and only the public card (ClassmateSerializer).
-            me = self.request.user
+            ctx = get_context(self.request)
+            me = ctx.user
             return (
-                Student.objects.active()
+                Student.objects.of_school(ctx.school)
                 .filter(school_class__students=me.pk)
                 .exclude(pk=me.pk)
                 .select_related("user")
@@ -96,19 +108,25 @@ class StudentViewSet(PersonViewSet):
         rate = stats["present"] / stats["total"] * 100 if stats["total"] else None
         return Response({"rate": rate})
 
-    @action(detail=False, read_roles=(Role.STUDENT,), filter_backends=[])
+    @action(detail=False, read_roles=(RoleKind.STUDENT,), filter_backends=[])
     def classmates(self, request):
         """GET /api/students/classmates/: the other students in my class (public card)."""
         return self.list(request)
 
 
 class ParentViewSet(PersonViewSet):
-    queryset = Parent.objects.select_related("user").prefetch_related(
-        # Only active children; deactivated ones are "deleted".
-        Prefetch("students", queryset=Student.objects.active().select_related("user"))
-    )
+    queryset = Parent.objects.select_related("user")
     serializer_class = ParentSerializer
-    read_roles = (Role.ADMIN, Role.TEACHER, Role.PARENT)
+    read_roles = (RoleKind.ADMIN, RoleKind.TEACHER, RoleKind.PARENT)
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if getattr(self, "swagger_fake_view", False):
+            return qs
+        # Only this school's active children; others are "deleted" or belong to another school.
+        school = get_context(self.request).school
+        children = Student.objects.of_school(school).select_related("user")
+        return qs.prefetch_related(Prefetch("students", queryset=children))
 
 
 @extend_schema(tags=["lookups"])

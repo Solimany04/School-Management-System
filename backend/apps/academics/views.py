@@ -4,9 +4,10 @@ from rest_framework import generics
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from apps.accounts.models import Role
+from apps.accounts.models import RoleKind
 from apps.core.api import RolePermission, ScopedModelViewSet
 from apps.core.models import weekday_order
+from apps.tenancy.context import get_context
 
 from .filters import (
     AssignmentFilter,
@@ -32,7 +33,7 @@ from .serializers import (
     SubjectSerializer,
 )
 
-STAFF = (Role.ADMIN, Role.TEACHER)
+STAFF = (RoleKind.ADMIN, RoleKind.TEACHER)
 
 
 class GradeViewSet(ScopedModelViewSet):
@@ -139,7 +140,7 @@ class LookupView(generics.ListAPIView):
         qs = super().get_queryset()
         if getattr(self, "swagger_fake_view", False):
             return qs.none()
-        return qs.for_user(self.request.user)
+        return qs.for_user(get_context(self.request))
 
 
 @extend_schema(tags=["lookups"])
@@ -156,10 +157,23 @@ class SubjectLookupView(LookupView):
 
 @extend_schema(tags=["lookups"])
 class SchoolClassLookupView(LookupView):
-    queryset = SchoolClass.objects.annotate(
-        student_count=Count("students", filter=Q(students__user__is_active=True))
-    )
+    queryset = SchoolClass.objects.all()
     serializer_class = SchoolClassLookupSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if getattr(self, "swagger_fake_view", False):
+            return qs
+        # Count only students who are still members of this school. All the conditions sit in
+        # one Q() so they apply to the same membership row.
+        school = get_context(self.request).school
+        current = Q(
+            students__user__is_active=True,
+            students__user__memberships__school=school,
+            students__user__memberships__is_active=True,
+            students__user__memberships__role__code="student",
+        )
+        return qs.annotate(student_count=Count("students", filter=current, distinct=True))
 
 
 @extend_schema(tags=["lookups"])
@@ -171,7 +185,7 @@ class LessonLookupView(LookupView):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        if self.request.user.role == Role.TEACHER:
+        if get_context(self.request).kind == RoleKind.TEACHER:
             qs = qs.taught_by(self.request.user)
         # Alphabetical for the dropdown; the same lesson name repeats across the
         # week, so break ties in timetable order (Sunday first).

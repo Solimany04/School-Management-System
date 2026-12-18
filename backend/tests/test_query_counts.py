@@ -79,6 +79,9 @@ def _count(client, url: str) -> int:
 
 
 def _assert_flat(client, url, batches, django_assert_num_queries):
+    # Warm-up: the first request of a client creates its session (extra queries). Later ones
+    # only read it, which is what a logged-in browser does all the time.
+    client.get(url)
     batches.add_batch()
     expected = _count(client, url)
     batches.add_batch()

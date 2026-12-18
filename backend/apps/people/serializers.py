@@ -7,7 +7,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from apps.academics.models import SchoolClass, Subject
-from apps.core.api import api_errors
+from apps.core.api import SchoolScopedPrimaryKeyRelatedField, api_errors
+from apps.tenancy.context import current_school, get_context
 
 from . import services, visibility
 from .models import Parent, Student, Teacher
@@ -83,15 +84,18 @@ class PersonSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(api_errors(self, e)) from e
 
     def create(self, validated_data):
+        # perform_create passes the caller's school; the new person joins it.
+        school = validated_data.pop("school", None) or current_school(self.context["request"])
         data = self.to_service_args(self._flatten(validated_data))
-        return self._call(type(self).create_service, **data)
+        return self._call(type(self).create_service, school=school, **data)
 
     def update(self, instance, validated_data):
         data = self._flatten(validated_data)
         subject_ids = data.pop("subjects", None)
         if subject_ids is not None:
             data["subject_ids"] = [s.pk for s in subject_ids]
-        return self._call(services.update_person, instance, **data)
+        school = current_school(self.context["request"])
+        return self._call(services.update_person, instance, school=school, **data)
 
     def to_service_args(self, data):
         return data
@@ -115,7 +119,7 @@ class PersonDetailsMixin(serializers.Serializer):
 
 
 class TeacherSerializer(PersonDetailsMixin, PersonSerializer):
-    subjectIds = serializers.PrimaryKeyRelatedField(
+    subjectIds = SchoolScopedPrimaryKeyRelatedField(
         source="subjects", many=True, required=False, queryset=Subject.objects.all()
     )
     subjects = _SubjectRef(many=True, read_only=True)
@@ -148,8 +152,8 @@ class TeacherDetailSerializer(TeacherSerializer):
 
 
 class StudentSerializer(PersonDetailsMixin, PersonSerializer):
-    parentId = serializers.PrimaryKeyRelatedField(source="parent", queryset=Parent.objects.active())
-    classId = serializers.PrimaryKeyRelatedField(
+    parentId = SchoolScopedPrimaryKeyRelatedField(source="parent", queryset=Parent.objects.all())
+    classId = SchoolScopedPrimaryKeyRelatedField(
         source="school_class", queryset=SchoolClass.objects.all()
     )
     # Derived from the class (ADR-011), so read-only: it can never disagree with classId.
@@ -221,5 +225,5 @@ class ClassmateSerializer(serializers.ModelSerializer):
     def get_fields(self):
         fields = super().get_fields()
         request = self.context.get("request")
-        allowed = visibility.classmate_fields(request.user) if request else ()
+        allowed = visibility.classmate_fields(get_context(request)) if request else ()
         return {k: v for k, v in fields.items() if k == "id" or k in allowed}

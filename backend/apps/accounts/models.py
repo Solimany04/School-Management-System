@@ -3,7 +3,15 @@ from django.db import models
 from django.db.models import Q
 
 
-class Role(models.TextChoices):
+class RoleKind(models.TextChoices):
+    """The four "kinds" of school user the API and the frontend know about.
+
+    A user no longer HAS a role: they have memberships (`apps.tenancy.Membership`), each with
+    a school and a tenancy `Role`. This enum is only the bridge between that data and the
+    endpoint permission matrix (`read_roles` / `write_roles`), which keeps using these four
+    values until per-permission codes arrive in v1.2.
+    """
+
     # TextChoices = an enum stored as a string: (DB value, human label).
     ADMIN = "admin", "Admin"
     TEACHER = "teacher", "Teacher"
@@ -12,24 +20,18 @@ class Role(models.TextChoices):
 
 
 class AccountManager(UserManager):
-    """A manager is the object behind `User.objects`; this one makes `role` explicit."""
+    """The manager behind `User.objects`.
 
-    def create_user(self, username, email=None, password=None, **extra_fields):
-        # No silent default role: forgetting it is a bug, not "student".
-        if not extra_fields.get("role"):
-            raise ValueError("A user must have a role.")
-        return super().create_user(username, email, password, **extra_fields)
-
-    def create_superuser(self, username, email=None, password=None, **extra_fields):
-        # `manage.py createsuperuser` has no role prompt, so a superuser is always an admin.
-        extra_fields["role"] = Role.ADMIN
-        return super().create_superuser(username, email, password, **extra_fields)
+    It adds nothing now that the role is gone. It stays (instead of using plain UserManager)
+    because migration 0001 refers to it by name.
+    """
 
 
 class User(AbstractUser):
     # AbstractUser already gives username, password, names, email, is_active/is_staff,
     # date_joined and last_login. We only add what is specific to this project.
-    role = models.CharField(max_length=10, choices=Role, db_index=True)  # no default on purpose
+    # A platform admin runs the whole service (all schools). It is a flag on the person, not
+    # a membership, because it belongs to no school.
     is_platform_admin = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)  # set on every save(); costs one column
 
@@ -44,4 +46,4 @@ class User(AbstractUser):
         ]
 
     def __str__(self):
-        return f"{self.username} ({self.role})"
+        return self.username

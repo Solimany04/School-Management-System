@@ -3,10 +3,11 @@
 from django.db import transaction
 from rest_framework import serializers
 
-from apps.accounts.models import Role
-from apps.core.api import CleanModelSerializer
+from apps.accounts.models import RoleKind
+from apps.core.api import CleanModelSerializer, SchoolScopedPrimaryKeyRelatedField
 from apps.people.models import Student, Teacher
 from apps.people.serializers import PersonSummarySerializer
+from apps.tenancy.context import get_context
 
 from .models import Assignment, Attendance, Exam, Grade, Lesson, Result, SchoolClass, Subject
 
@@ -19,8 +20,8 @@ class GradeSerializer(CleanModelSerializer):
 
 class SubjectSerializer(CleanModelSerializer):
     # Write: a list of teacher ids. Read: the same ids plus `teachers` summaries for the table.
-    teacherIds = serializers.PrimaryKeyRelatedField(
-        source="teachers", many=True, required=False, queryset=Teacher.objects.active()
+    teacherIds = SchoolScopedPrimaryKeyRelatedField(
+        source="teachers", many=True, required=False, queryset=Teacher.objects.all()
     )
     teachers = PersonSummarySerializer(many=True, read_only=True)
 
@@ -30,9 +31,9 @@ class SubjectSerializer(CleanModelSerializer):
 
 
 class SchoolClassSerializer(CleanModelSerializer):
-    gradeId = serializers.PrimaryKeyRelatedField(source="grade", queryset=Grade.objects.all())
-    supervisorId = serializers.PrimaryKeyRelatedField(
-        source="supervisor", queryset=Teacher.objects.active(), allow_null=True, required=False
+    gradeId = SchoolScopedPrimaryKeyRelatedField(source="grade", queryset=Grade.objects.all())
+    supervisorId = SchoolScopedPrimaryKeyRelatedField(
+        source="supervisor", queryset=Teacher.objects.all(), allow_null=True, required=False
     )
     grade = GradeSerializer(read_only=True)
     supervisor = PersonSummarySerializer(read_only=True, allow_null=True)
@@ -63,8 +64,8 @@ class SchoolClassLookupSerializer(serializers.ModelSerializer):
 
 def check_own_lesson(serializer, lesson, field):
     """Teachers may only attach rows to their own lessons (admins to any)."""
-    user = serializer.context["request"].user
-    if user.role == Role.TEACHER and lesson is not None and lesson.teacher_id != user.pk:
+    ctx = get_context(serializer.context["request"])
+    if ctx.kind == RoleKind.TEACHER and lesson is not None and lesson.teacher_id != ctx.user.pk:
         raise serializers.ValidationError({field: ["You can only use your own lessons."]})
 
 
@@ -90,13 +91,11 @@ class ClassNameSerializer(serializers.ModelSerializer):
 class LessonSerializer(CleanModelSerializer):
     startTime = serializers.TimeField(source="start_time")
     endTime = serializers.TimeField(source="end_time")
-    subjectId = serializers.PrimaryKeyRelatedField(source="subject", queryset=Subject.objects.all())
-    classId = serializers.PrimaryKeyRelatedField(
+    subjectId = SchoolScopedPrimaryKeyRelatedField(source="subject", queryset=Subject.objects.all())
+    classId = SchoolScopedPrimaryKeyRelatedField(
         source="school_class", queryset=SchoolClass.objects.all()
     )
-    teacherId = serializers.PrimaryKeyRelatedField(
-        source="teacher", queryset=Teacher.objects.active()
-    )
+    teacherId = SchoolScopedPrimaryKeyRelatedField(source="teacher", queryset=Teacher.objects.all())
     subject = SubjectLookupSerializer(read_only=True)
     teacher = PersonSummarySerializer(read_only=True)
 
@@ -123,7 +122,7 @@ class LessonLookupSerializer(serializers.ModelSerializer):
 
 
 class _LessonOwnedSerializer(CleanModelSerializer):
-    lessonId = serializers.PrimaryKeyRelatedField(source="lesson", queryset=Lesson.objects.all())
+    lessonId = SchoolScopedPrimaryKeyRelatedField(source="lesson", queryset=Lesson.objects.all())
     lesson = LessonSummarySerializer(read_only=True)
 
     def validate_lessonId(self, lesson):
@@ -150,15 +149,13 @@ class AssignmentSerializer(_LessonOwnedSerializer):
 
 
 class ResultSerializer(CleanModelSerializer):
-    examId = serializers.PrimaryKeyRelatedField(
+    examId = SchoolScopedPrimaryKeyRelatedField(
         source="exam", queryset=Exam.objects.all(), allow_null=True, required=False
     )
-    assignmentId = serializers.PrimaryKeyRelatedField(
+    assignmentId = SchoolScopedPrimaryKeyRelatedField(
         source="assignment", queryset=Assignment.objects.all(), allow_null=True, required=False
     )
-    studentId = serializers.PrimaryKeyRelatedField(
-        source="student", queryset=Student.objects.active()
-    )
+    studentId = SchoolScopedPrimaryKeyRelatedField(source="student", queryset=Student.objects.all())
     # Flat, read-only columns the results table shows (no extra requests from the UI).
     title = serializers.SerializerMethodField()
     startTime = serializers.SerializerMethodField()
@@ -210,10 +207,8 @@ class ResultSerializer(CleanModelSerializer):
 
 
 class AttendanceSerializer(CleanModelSerializer):
-    studentId = serializers.PrimaryKeyRelatedField(
-        source="student", queryset=Student.objects.active()
-    )
-    lessonId = serializers.PrimaryKeyRelatedField(source="lesson", queryset=Lesson.objects.all())
+    studentId = SchoolScopedPrimaryKeyRelatedField(source="student", queryset=Student.objects.all())
+    lessonId = SchoolScopedPrimaryKeyRelatedField(source="lesson", queryset=Lesson.objects.all())
     student = PersonSummarySerializer(read_only=True)
     lessonName = serializers.CharField(source="lesson.name", read_only=True)
 
@@ -238,7 +233,7 @@ class BulkAttendanceSerializer(serializers.Serializer):
     one transaction, so either every mark is saved or none is.
     """
 
-    lessonId = serializers.PrimaryKeyRelatedField(source="lesson", queryset=Lesson.objects.all())
+    lessonId = SchoolScopedPrimaryKeyRelatedField(source="lesson", queryset=Lesson.objects.all())
     date = serializers.DateField()
     records = AttendanceMarkSerializer(many=True, allow_empty=False)
 
@@ -252,7 +247,7 @@ class BulkAttendanceSerializer(serializers.Serializer):
             raise serializers.ValidationError({"records": ["Each student can appear only once."]})
         lesson = attrs["lesson"]
         in_class = set(
-            Student.objects.active()
+            Student.objects.of_school(lesson.school_id)
             .filter(pk__in=ids, school_class_id=lesson.school_class_id)
             .values_list("pk", flat=True)
         )

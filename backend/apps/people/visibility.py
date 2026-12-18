@@ -12,6 +12,8 @@ CLASSMATE_ALLOWED_FIELDS = ("name", "surname", "img", "email")
 DEFAULT_CLASSMATE_FIELDS = ("name", "surname", "img")
 
 
-def classmate_fields(user) -> tuple[str, ...]:
-    """Fields `user` may see on a classmate. Later: read the user's school settings."""
+def classmate_fields(ctx) -> tuple[str, ...]:
+    """Fields the caller (a RequestContext) may see on a classmate.
+
+    Later: read `ctx.school`'s settings."""
     return DEFAULT_CLASSMATE_FIELDS
