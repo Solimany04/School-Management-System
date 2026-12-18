@@ -8,6 +8,7 @@ urlpatterns = [
     path("csrf/", views.CsrfView.as_view(), name="auth-csrf"),
     path("login/", views.LoginView.as_view(), name="auth-login"),
     path("logout/", views.LogoutView.as_view(), name="auth-logout"),
+    path("act-as/", views.ActAsView.as_view(), name="auth-act-as"),
     path("me/", views.MeView.as_view(), name="auth-me"),
     # Services (JWT)
     path("token/", views.RoleTokenObtainPairView.as_view(), name="token-obtain"),

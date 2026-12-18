@@ -1,4 +1,4 @@
-"""Roles, memberships, the per-request context and the people services."""
+"""Roles, memberships, the per-request context, act-as and the JWT membership claims."""
 
 from datetime import date
 
@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.db.models import ProtectedError
+from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.models import User
 from apps.people import services
@@ -188,9 +189,7 @@ def test_ending_a_membership_takes_effect_on_the_next_request(
     two_school_teacher, school, school_b, api
 ):
     api.force_login(two_school_teacher)
-    session = api.session
-    session["membership_id"] = membership_in(two_school_teacher, school_b).pk
-    session.save()
+    api.post("/api/auth/act-as/", {"membershipId": membership_in(two_school_teacher, school_b).pk})
     assert me(api)["school"]["slug"] == "school-b"
     membership_in(two_school_teacher, school_b).end()
     assert me(api)["school"]["slug"] == "school-a"  # still holding the old id in the session
@@ -266,6 +265,126 @@ def test_me_lists_only_active_memberships_of_unsuspended_schools(two_school_teac
     membership_in(two_school_teacher, school_b).end()
     api.force_login(two_school_teacher)
     assert len(me(api)["memberships"]) == 1
+
+
+# ---------------------------------------------------------------------------- act-as
+
+
+def test_act_as_switches_the_school_of_every_endpoint(
+    two_school_teacher, factory, school, school_b, api
+):
+    teacher = factory.teacher_for(two_school_teacher)
+    mine_a = factory.lesson(teacher=teacher, school=school)
+    mine_b = factory.lesson(teacher=teacher, school=school_b)
+    api.force_login(two_school_teacher)
+    ids = lambda: {r["id"] for r in api.get("/api/lessons/").json()["results"]}  # noqa: E731
+    assert ids() == {mine_a.pk}
+    res = api.post(
+        "/api/auth/act-as/", {"membershipId": membership_in(two_school_teacher, school_b).pk}
+    )
+    assert res.status_code == 200 and res.json()["school"]["slug"] == "school-b"
+    assert ids() == {mine_b.pk}
+    api.post("/api/auth/act-as/", {"membershipId": membership_in(two_school_teacher, school).pk})
+    assert ids() == {mine_a.pk}
+
+
+def test_act_as_someone_elses_membership_is_a_generic_400(
+    two_school_teacher, make_user, school_b, api
+):
+    other = make_user("teacher", username="other", school=school_b)
+    api.force_login(two_school_teacher)
+    res = api.post("/api/auth/act-as/", {"membershipId": membership_in(other, school_b).pk})
+    unknown = api.post("/api/auth/act-as/", {"membershipId": 999999})
+    assert res.status_code == unknown.status_code == 400
+    assert res.json() == unknown.json()  # does not reveal that the id exists
+    assert me(api)["school"]["slug"] == "school-a"
+
+
+def test_act_as_an_ended_membership_is_rejected(two_school_teacher, school_b, api):
+    api.force_login(two_school_teacher)
+    target = membership_in(two_school_teacher, school_b)
+    target.end()
+    assert api.post("/api/auth/act-as/", {"membershipId": target.pk}).status_code == 400
+
+
+def test_act_as_needs_a_membership_id(two_school_teacher, api):
+    api.force_login(two_school_teacher)
+    assert api.post("/api/auth/act-as/", {}).status_code == 400
+
+
+def test_act_as_requires_login(api):
+    assert api.post("/api/auth/act-as/", {"membershipId": 1}).status_code == 403
+
+
+def test_act_as_enforces_csrf(two_school_teacher, school_b, csrf_api):
+    csrf_api.force_login(two_school_teacher)
+    body = {"membershipId": membership_in(two_school_teacher, school_b).pk}
+    assert csrf_api.post("/api/auth/act-as/", body).status_code == 403
+    token = csrf_api.get("/api/auth/csrf/").cookies["csrftoken"].value
+    assert csrf_api.post("/api/auth/act-as/", body, HTTP_X_CSRFTOKEN=token).status_code == 200
+
+
+def test_act_as_is_session_only(two_school_teacher, school_b, api):
+    token = api.post("/api/auth/token/", {"username": "shared", "password": PASSWORD}).json()
+    api.credentials(HTTP_AUTHORIZATION=f"Bearer {token['access']}")
+    body = {"membershipId": membership_in(two_school_teacher, school_b).pk}
+    assert api.post("/api/auth/act-as/", body).status_code == 403
+
+
+# ------------------------------------------------------------------------------- JWT
+
+
+def obtain(api, **extra):
+    return api.post("/api/auth/token/", {"username": "shared", "password": PASSWORD, **extra})
+
+
+def test_token_carries_membership_and_role_claims(two_school_teacher, school, api):
+    claims = AccessToken(obtain(api).json()["access"])
+    assert claims["membership_id"] == membership_in(two_school_teacher, school).pk
+    assert claims["role"] == "teacher"
+
+
+def test_token_with_membership_id_is_scoped_to_that_school(
+    two_school_teacher, factory, school, school_b, api
+):
+    teacher = factory.teacher_for(two_school_teacher)
+    factory.lesson(teacher=teacher, school=school)
+    in_b = factory.lesson(teacher=teacher, school=school_b)
+    wanted = membership_in(two_school_teacher, school_b)
+    tokens = obtain(api, membershipId=wanted.pk).json()
+    assert AccessToken(tokens["access"])["membership_id"] == wanted.pk
+    api.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+    assert {r["id"] for r in api.get("/api/lessons/").json()["results"]} == {in_b.pk}
+    assert api.get("/api/auth/me/").json()["school"]["slug"] == "school-b"
+
+
+def test_token_with_a_bad_membership_id_is_400(two_school_teacher, make_user, school_b, api):
+    other = make_user("teacher", username="other", school=school_b)
+    assert obtain(api, membershipId=membership_in(other, school_b).pk).status_code == 400
+    assert obtain(api, membershipId=999999).status_code == 400
+
+
+def test_refresh_keeps_the_claims_and_the_school(two_school_teacher, school_b, api):
+    wanted = membership_in(two_school_teacher, school_b)
+    refresh = obtain(api, membershipId=wanted.pk).json()["refresh"]
+    new_access = api.post("/api/auth/token/refresh/", {"refresh": refresh}).json()["access"]
+    claims = AccessToken(new_access)
+    assert claims["membership_id"] == wanted.pk and claims["role"] == "teacher"
+
+
+def test_token_is_revalidated_when_the_membership_ends(two_school_teacher, school, school_b, api):
+    wanted = membership_in(two_school_teacher, school_b)
+    api.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {obtain(api, membershipId=wanted.pk).json()['access']}"
+    )
+    wanted.end()
+    assert api.get("/api/auth/me/").json()["school"]["slug"] == "school-a"  # fell back
+
+
+def test_token_for_a_user_without_membership_has_null_claims(make_user, api):
+    make_user("teacher", username="shared", school=None)
+    claims = AccessToken(obtain(api).json()["access"])
+    assert claims["membership_id"] is None and claims["role"] is None
 
 
 # ----------------------------------------------------------------- people and memberships
