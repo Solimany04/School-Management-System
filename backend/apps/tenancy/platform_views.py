@@ -15,8 +15,7 @@ from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from apps.accounts.models import User
-from apps.audit.services import Target, diff, record, snapshot
+from apps.audit.services import diff, record, snapshot
 from apps.core.api import Conflict
 
 from .actions import get_action
@@ -29,13 +28,6 @@ from .platform_serializers import (
     SchoolUpdateSerializer,
 )
 from .serializers import PlatformPermissionRequestSerializer
-
-
-def describe_user(user, school_id) -> Target:
-    """A user has no school of their own, so say which school's history this row belongs to."""
-    return Target(
-        type=user._meta.label_lower, id=str(user.pk), label=str(user)[:255], school_id=school_id
-    )
 
 
 class SchoolFilter(filters.FilterSet):
@@ -122,6 +114,7 @@ class PlatformPermissionRequestFilter(filters.FilterSet):
         fields = ["status", "school"]
 
     def filter_school(self, queryset, name, value):
+        # Slugs always contain a letter (see validate_slug), so all digits can only be an id.
         if value.isdigit():
             return queryset.filter(school_id=int(value))
         return queryset.filter(school__slug=value)
@@ -227,22 +220,21 @@ class PlatformPermissionRequestViewSet(
             action_type = get_action(obj.action_type)
             if action_type is None:  # a type that was removed from the code after filing
                 raise Conflict("This request type is no longer supported.")
-            result, secret = action_type.execute(obj, request.user)
+            outcome = action_type.execute(obj, request.user)
             obj.status = PermissionRequest.Status.DONE
             obj.executed_by = request.user
             obj.executed_at = timezone.now()
-            obj.result = result  # public facts only; the secret is NOT stored
+            obj.result = outcome.public  # public facts only; the secret is NOT stored
             obj.save()
             record(
                 request, "permission_request.execute", target=obj, school=obj.school_id,
-                before={"status": "approved"}, after={"status": "done", "result": result},
+                before={"status": "approved"}, after={"status": "done", "result": outcome.public},
             )  # fmt: skip
-            # A second row on the person it happened to, so their own history shows it.
-            affected = User.objects.get(pk=obj.target["userId"])
-            record(
-                request, "user.password_reset", target=describe_user(affected, obj.school_id),
-                school=obj.school_id, after={"temporary": True},
-            )  # fmt: skip
+            for entry in outcome.audit:  # whatever extra rows the action asked for
+                record(
+                    request, entry.action, target=entry.target, school=obj.school_id,
+                    after=entry.after,
+                )  # fmt: skip
         # Shown once, here. It is not in the database, the audit log or any log line.
-        extra = {"temporaryPassword": secret} if secret else {}
+        extra = {"temporaryPassword": outcome.secret} if outcome.secret else {}
         return self._answer(obj, **extra)

@@ -7,7 +7,7 @@ from django.db import IntegrityError, connection, transaction
 
 from apps.accounts.models import User
 from apps.audit.models import AuditLog
-from apps.tenancy.actions import Action, all_actions, get_action, register
+from apps.tenancy.actions import Action, ActionResult, AuditEntry, all_actions, get_action, register
 from apps.tenancy.models import Membership, PermissionRequest
 from apps.tenancy.services import create_school
 from tests.conftest import PASSWORD, join
@@ -118,7 +118,8 @@ def test_unknown_action_type_is_a_400(manager, client_for):
 def test_a_user_of_only_my_school_is_refused_with_a_hint(manager, users, client_for):
     res = file_request(client_for(manager), users["teacher"].pk)
     assert res.status_code == 400
-    assert "belongs only to your school" in str(res.json())
+    assert "belongs only to your school, so no platform request is needed." in str(res.json())
+    assert "reset it yourself" not in str(res.json())
 
 
 def test_an_inactive_other_membership_does_not_count(manager, shared_teacher, school_b, client_for):
@@ -351,3 +352,59 @@ def test_the_registry_makes_a_new_action_type_one_class(manager, school, client_
         assert res.status_code == 201
     finally:
         actions._REGISTRY.pop("ping")
+
+
+def test_a_new_action_type_runs_and_audits_without_the_view_knowing_it(
+    manager, school, platform_admin, client_for
+):
+    """A target with no userId: the view only writes what the action returns."""
+    from apps.audit.services import Target
+    from apps.tenancy import actions
+
+    class Archive(Action):
+        code = "archive_thing"
+        label = "Archive a thing"
+
+        def validate_target(self, school, target):
+            return {"thing": target["thing"]}
+
+        def execute(self, perm_request, actor):
+            who = Target(
+                type="demo.thing", id="7", label="Thing 7", school_id=perm_request.school_id
+            )
+            return ActionResult(
+                public={"archived": perm_request.target["thing"]},
+                secret="one-time-secret",
+                audit=(AuditEntry("thing.archived", who, {"by": "action"}),),
+            )
+
+    register(Archive())
+    try:
+        res = client_for(manager).post(
+            URL,
+            {"actionType": "archive_thing", "target": {"thing": "x"}, "reason": "tidy"},
+            format="json",
+        )
+        assert res.status_code == 201, res.json()
+        base = f"{PLATFORM}{res.json()['id']}/"
+        admin_client = client_for(platform_admin)
+        assert admin_client.post(f"{base}approve/", {"note": ""}).status_code == 200
+        done = admin_client.post(f"{base}execute/")
+        assert done.status_code == 200, done.json()
+        body = done.json()
+        assert body["status"] == "done" and body["result"] == {"archived": "x"}
+        assert body["temporaryPassword"] == "one-time-secret"
+        row = AuditLog.objects.get(action="thing.archived")
+        assert (row.school, row.actor_user) == (school, platform_admin)
+        assert (row.target_type, row.target_id, row.after) == ("demo.thing", "7", {"by": "action"})
+        assert not AuditLog.objects.filter(action="user.password_reset").exists()
+        assert "one-time-secret" not in json.dumps(list(AuditLog.objects.values("after")))
+    finally:
+        actions._REGISTRY.pop("archive_thing")
+
+
+def test_the_platform_list_finds_a_school_by_id_or_slug(filed, school, platform_admin, client_for):
+    client = client_for(platform_admin)
+    assert len(client.get(PLATFORM, {"school": school.pk}).json()["results"]) == 1
+    assert len(client.get(PLATFORM, {"school": school.slug}).json()["results"]) == 1
+    assert client.get(PLATFORM, {"school": "999999"}).json()["results"] == []

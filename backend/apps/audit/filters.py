@@ -23,6 +23,7 @@ class PlatformAuditLogFilter(AuditLogFilter):
     school = filters.CharFilter(method="filter_school")
 
     def filter_school(self, queryset, name, value):
+        # Slugs always contain a letter (see validate_slug), so all digits can only be an id.
         if value.isdigit():
             return queryset.filter(school_id=int(value))
         return queryset.filter(school__slug=value)

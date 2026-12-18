@@ -257,3 +257,22 @@ def test_suspending_a_school_blocks_its_members_and_activating_restores_them(
     assert me.get("/api/lessons/").status_code == 200
     updates = AuditLog.objects.filter(action="platform.school.update", school=school_b)
     assert updates.count() == 2
+
+
+@pytest.mark.parametrize("slug", ["2026", "0", "123-456"])
+def test_a_slug_needs_at_least_one_letter(slug, platform_admin, client_for):
+    res = client_for(platform_admin).post(
+        "/api/platform/schools/", new_school_body(slug=slug), format="json"
+    )
+    assert res.status_code == 400
+    assert "A slug needs at least one letter." in str(res.json())
+
+
+def test_the_model_refuses_an_all_digit_slug_too(db):
+    from django.core.exceptions import ValidationError
+
+    from apps.tenancy.models import School
+
+    with pytest.raises(ValidationError, match="at least one letter"):
+        School(slug="2026", name={"en": "x"}).full_clean()
+    School(slug="school-2026", name={"en": "x"}).full_clean(validate_unique=False)

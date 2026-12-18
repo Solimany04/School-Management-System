@@ -15,13 +15,21 @@ from apps.core.models import TimeStampedModel
 from apps.core.querysets import ScopedQuerySet
 
 
+def validate_slug_has_letter(value):
+    """An all-digit slug could not be told apart from a school id in `?school=` filters."""
+    if not any(ch.isalpha() for ch in value):
+        raise ValidationError("A slug needs at least one letter.")
+
+
 class School(TimeStampedModel):
     class Status(models.TextChoices):
         ONBOARDING = "onboarding", "Onboarding"
         ACTIVE = "active", "Active"
         SUSPENDED = "suspended", "Suspended"
 
-    slug = models.SlugField(unique=True)  # URL-safe id, e.g. "demo-a"
+    slug = models.SlugField(
+        unique=True, validators=[validate_slug_has_letter]
+    )  # URL-safe id, e.g. "demo-a"
     # One value per language, e.g. {"en": "Demo School A", "ar": "..."}.
     name = models.JSONField(default=dict)
     status = models.CharField(max_length=10, choices=Status, default=Status.ACTIVE)
