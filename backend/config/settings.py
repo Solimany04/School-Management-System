@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     "apps.core",
     "apps.accounts",
     "apps.tenancy",
+    "apps.audit",
     "apps.academics",
     "apps.people",
     "apps.communication",
@@ -60,6 +61,7 @@ INSTALLED_APPS = [
 
 # Middleware = functions wrapping every request/response, run in this order.
 MIDDLEWARE = [
+    "apps.core.middleware.RequestIdMiddleware",  # first, so every response carries X-Request-ID
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",  # static files; keep right after Security
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -176,6 +178,13 @@ if not DEBUG:
     # `check --deploy` warns about the line above. Preloading needs a domain we own (not
     # *.vercel.app), so the warning is expected; silenced so CI can fail on every other warning.
     SILENCED_SYSTEM_CHECKS = ["security.W021"]
+
+# --- Audit log --------------------------------------------------------------
+# The audit log stores the caller's IP. Behind Vercel the TCP peer (REMOTE_ADDR) is Vercel's
+# proxy, and the real client is the FIRST entry of X-Forwarded-For (Vercel overwrites the
+# header, so a client cannot forge it). Anyone who can reach Django directly CAN forge it, so
+# it is trusted only outside DEBUG, the same assumption as SECURE_PROXY_SSL_HEADER above.
+TRUST_X_FORWARDED_FOR = env.bool("TRUST_X_FORWARDED_FOR", default=not DEBUG)
 
 # --- Django REST Framework --------------------------------------------------
 REST_FRAMEWORK = {
