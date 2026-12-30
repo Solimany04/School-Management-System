@@ -278,8 +278,10 @@ class Command(BaseCommand):
             user = User.objects.create_user(
                 PLATFORM_ADMIN, f"{PLATFORM_ADMIN}@example.com", password=None
             )
-        user.is_platform_admin = user.is_active = True
-        user.save(update_fields=["is_platform_admin", "is_active", "updated_at"])
+        user.is_platform_admin = user.is_demo_readonly = user.is_active = True
+        user.save(
+            update_fields=["is_platform_admin", "is_demo_readonly", "is_active", "updated_at"]
+        )
         Membership.objects.filter(user=user, is_active=True).update(
             is_active=False, left_on=timezone.localdate(), updated_at=timezone.now()
         )

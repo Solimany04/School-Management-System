@@ -4,7 +4,7 @@ import pytest
 
 from apps.accounts.models import RoleKind, User
 from apps.audit.models import AuditLog
-from apps.tenancy.models import Membership, Role, School, SchoolSettings
+from apps.tenancy.models import Membership, PermissionRequest, Role, School, SchoolSettings
 from apps.tenancy.services import create_school
 from tests.conftest import PASSWORD
 
@@ -276,3 +276,58 @@ def test_the_model_refuses_an_all_digit_slug_too(db):
     with pytest.raises(ValidationError, match="at least one letter"):
         School(slug="2026", name={"en": "x"}).full_clean()
     School(slug="school-2026", name={"en": "x"}).full_clean(validate_unique=False)
+
+
+# ------------------------------------------------------------------ the read-only demo account
+
+
+@pytest.fixture
+def demo_platform(db):
+    return User.objects.create_user(
+        username="platform-demo", password=PASSWORD, is_platform_admin=True, is_demo_readonly=True
+    )
+
+
+def test_read_only_demo_account_can_read_but_change_nothing(
+    demo_platform, school_b, users, client_for
+):
+    pending = PermissionRequest.objects.create(
+        school=school_b,
+        requested_by=Membership.objects.get(user=users["admin"]),
+        action_type="reset_password",
+        reason="Forgot it.",
+    )
+    client = client_for(demo_platform)
+    school_url = f"/api/platform/schools/{school_b.pk}/"
+    request_url = f"/api/platform/permission-requests/{pending.pk}/"
+    for url in [*PLATFORM_URLS[::2], school_url, request_url]:
+        assert client.get(url).status_code == 200, url
+
+    writes = [
+        client.post("/api/platform/schools/", new_school_body(), format="json"),
+        client.patch(school_url, {"status": "suspended"}, format="json"),
+        client.put(school_url, {}, format="json"),
+        client.delete(school_url),
+        client.post(f"{request_url}approve/", {}, format="json"),
+        client.post(f"{request_url}reject/", {"note": "no"}, format="json"),
+        client.post(f"{request_url}execute/", {}, format="json"),
+    ]
+    for response in writes:
+        assert response.status_code == 403, response.request["PATH_INFO"]
+        assert response.json() == {"detail": "The demo platform account is read-only."}
+    assert not School.objects.filter(slug="nile").exists()
+    school_b.refresh_from_db()
+    pending.refresh_from_db()
+    assert (school_b.status, pending.status) == ("active", "pending")
+
+
+def test_only_the_read_only_demo_account_gets_no_ip_in_the_audit_log(
+    platform_admin, demo_platform, client_for
+):
+    AuditLog.objects.create(action="create", ip="203.0.113.9")
+    for user, expected in ((platform_admin, "203.0.113.9"), (demo_platform, None)):
+        client = client_for(user)
+        rows = client.get("/api/platform/audit-log/?action=create").json()["results"]
+        assert [row["ip"] for row in rows] == [expected]
+        one = client.get(f"/api/platform/audit-log/{rows[0]['id']}/").json()
+        assert one["ip"] == expected

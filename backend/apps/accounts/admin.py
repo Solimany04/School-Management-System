@@ -10,4 +10,7 @@ class AccountUserAdmin(UserAdmin):
     # edited as Memberships (Tenancy section).
     list_display = (*UserAdmin.list_display, "is_platform_admin")
     list_filter = (*UserAdmin.list_filter, "is_platform_admin")
-    fieldsets = (*UserAdmin.fieldsets, ("Platform", {"fields": ("is_platform_admin",)}))
+    fieldsets = (
+        *UserAdmin.fieldsets,
+        ("Platform", {"fields": ("is_platform_admin", "is_demo_readonly")}),
+    )

@@ -316,6 +316,7 @@ def test_platform_admin_has_the_flag_and_no_membership(seed, api):
     seed()
     user = User.objects.get(username="platform1")
     assert user.is_platform_admin
+    assert list(User.objects.filter(is_demo_readonly=True)) == [user]
     assert not user.memberships.exists()
     response = api.post("/api/auth/login/", {"username": "platform1", "password": "demo-test-pass"})
     assert response.json()["role"] == "platform"
