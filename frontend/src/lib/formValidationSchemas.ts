@@ -196,7 +196,7 @@ export const parentSchema = z.object({
 export type ParentSchema = z.output<typeof parentSchema>;
 export type ParentSchemaFormInput = z.input<typeof parentSchema>;
 
-export const lessonSchema = z.object({
+const lessonFields = z.object({
   name: z.string().min(1, "Lesson name is required!"),
   day: z.enum(WEEKDAYS, "Day is required!"),
   startTime: z.string().min(1, "Start time is required!"),
@@ -205,8 +205,24 @@ export const lessonSchema = z.object({
   classId: requiredId("Class"),
   teacherId: requiredId("Teacher"),
 });
-export type LessonSchema = z.output<typeof lessonSchema>;
-export type LessonSchemaFormInput = z.input<typeof lessonSchema>;
+export type LessonSchema = z.output<typeof lessonFields>;
+export type LessonSchemaFormInput = z.input<typeof lessonFields>;
+
+/** The lesson form's rules, with the school's hours ("HH:MM") when they are known. */
+export const lessonSchema = (opens?: string, closes?: string) =>
+  lessonFields.superRefine((v, ctx) => {
+    if (!opens || !closes) return;
+    // "HH:MM" strings sort the same way as the times they stand for.
+    for (const field of ["startTime", "endTime"] as const) {
+      if (v[field] && (v[field] < opens || v[field] > closes)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [field],
+          message: `Lessons must be within school hours (${opens}-${closes}).`,
+        });
+      }
+    }
+  });
 
 export const assignmentSchema = z.object({
   title: z.string().min(1, "Title is required!"),

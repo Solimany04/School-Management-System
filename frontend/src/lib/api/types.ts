@@ -9,11 +9,44 @@
 export const SEXES = ["MALE", "FEMALE"] as const;
 export type Sex = (typeof SEXES)[number];
 
-/** School days in order. The school week runs Sunday to Thursday. */
-export const WEEKDAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY"] as const;
+/** Every possible day, Sunday first. Which of them a school works is in its settings. */
+export const WEEKDAYS = [
+  "SUNDAY",
+  "MONDAY",
+  "TUESDAY",
+  "WEDNESDAY",
+  "THURSDAY",
+  "FRIDAY",
+  "SATURDAY",
+] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 
 export type Role = "admin" | "teacher" | "student" | "parent";
+
+// ---------------------------------------------------------------------- school
+
+export type SchoolSettings = {
+  enabledLanguages: string[];
+  defaultLanguage: string;
+  currentBranding: Record<string, string>;
+  classmateFields: string[];
+  /** The days the school works, in week order. */
+  workingDays: Weekday[];
+  /** "HH:MM:SS" */
+  dayStartsAt: string;
+  dayEndsAt: string;
+};
+
+/** GET /api/school/: the school of the signed-in member. */
+export type School = {
+  id: number;
+  slug: string;
+  /** One value per language. */
+  name: Record<string, string>;
+  status: string;
+  timezone: string;
+  settings: SchoolSettings;
+};
 
 // ---------------------------------------------------------------- shared shapes
 

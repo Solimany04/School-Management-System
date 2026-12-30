@@ -85,6 +85,9 @@ export const api = {
     return { items: r.results, count: r.count };
   },
 
+  /** The signed-in member's own school and its settings. 403 without a school. */
+  getSchool: get<T.School>("/school/"),
+
   /** Small option lists for form selects (unpaginated). */
   lookups: {
     teachers: get<T.LookupTeacher[]>("/lookups/teachers/"),

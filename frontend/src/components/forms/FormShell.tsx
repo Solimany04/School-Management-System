@@ -61,7 +61,10 @@ const FormShell = ({
   heading,
   submitLabel,
   pending = false,
+  noValidate,
 }: {
+  /** Turns off the browser's own validation so only the form's messages show. */
+  noValidate?: boolean;
   /** Disables the button and shows "Saving..." while the request runs. */
   pending?: boolean;
   /** Overrides "Create a new …" / "Update the …". */
@@ -75,7 +78,7 @@ const FormShell = ({
   onSubmit: React.FormEventHandler<HTMLFormElement>;
   children: ReactNode;
 }) => (
-  <form className="flex flex-col gap-8" onSubmit={onSubmit}>
+  <form className="flex flex-col gap-8" onSubmit={onSubmit} noValidate={noValidate}>
     <h1 className="text-xl font-semibold">
       {heading ?? (type === "create" ? `Create a new ${title}` : `Update the ${title}`)}
     </h1>
