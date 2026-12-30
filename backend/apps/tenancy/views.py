@@ -1,4 +1,5 @@
-"""School-side permission requests: the manager files them and follows their progress."""
+"""School-side tenancy endpoints: the current school and its settings, and permission requests
+(the manager files them and follows their progress)."""
 
 from django.db import transaction
 from django_filters import rest_framework as filters
@@ -9,16 +10,19 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import RoleKind
-from apps.audit.services import record, snapshot
+from apps.audit.services import diff, record, snapshot
 from apps.core.api import RolePermission
 from apps.tenancy.context import current_school, get_context
 
 from .actions import all_actions
-from .models import PermissionRequest
+from .models import PermissionRequest, SchoolSettings
 from .serializers import (
     ActionTypeSerializer,
+    CurrentSchoolSerializer,
     PermissionRequestCreateSerializer,
     PermissionRequestSerializer,
+    SchoolSettingsSerializer,
+    SchoolSettingsUpdateSerializer,
 )
 
 
@@ -97,3 +101,47 @@ class ActionTypesView(APIView):
     @extend_schema(responses=ActionTypeSerializer(many=True), summary="Available request types")
     def get(self, request):
         return Response(ActionTypeSerializer(all_actions(), many=True).data)
+
+
+class CurrentSchoolView(APIView):
+    """GET /api/school/: any member reads their own school.
+
+    There is no id in the URL: the school always comes from the caller's membership, so
+    nobody can ask for another school. `current_school` answers 403 when there is none.
+    """
+
+    @extend_schema(responses=CurrentSchoolSerializer, summary="The current school")
+    def get(self, request):
+        school = current_school(request)
+        context = {"kind": get_context(request).kind}
+        return Response(CurrentSchoolSerializer(school, context=context).data)
+
+
+class SchoolSettingsView(APIView):
+    """PATCH /api/school/settings/: the manager changes their school's settings."""
+
+    permission_classes = [ManagerOnly]
+
+    @extend_schema(
+        request=SchoolSettingsUpdateSerializer,
+        responses=SchoolSettingsSerializer,
+        summary="Change school settings",
+    )
+    def patch(self, request):
+        school = current_school(request)
+        # One transaction: the change and its audit row are saved together or not at all.
+        with transaction.atomic():
+            # select_for_update locks the row, so two edits at once cannot mix up the diff.
+            settings, _ = SchoolSettings.objects.select_for_update().get_or_create(school=school)
+            before = snapshot(settings)
+            body = SchoolSettingsUpdateSerializer(settings, data=request.data, partial=True)
+            body.is_valid(raise_exception=True)
+            body.save()
+            changed_before, changed_after = diff(before, snapshot(settings))
+            if changed_before or changed_after:
+                record(
+                    request, "school.settings.update", target=settings,
+                    before=changed_before, after=changed_after,
+                )  # fmt: skip
+        context = {"kind": get_context(request).kind}
+        return Response(SchoolSettingsSerializer(settings, context=context).data)
