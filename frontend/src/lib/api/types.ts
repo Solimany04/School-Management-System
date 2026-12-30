@@ -21,7 +21,11 @@ export const WEEKDAYS = [
 ] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 
+/** A role inside a school. */
 export type Role = "admin" | "teacher" | "student" | "parent";
+
+/** What `/api/auth/me/` reports: a school role, or "platform" for a platform admin without a school. */
+export type UserRole = Role | "platform";
 
 // ---------------------------------------------------------------------- school
 
@@ -338,7 +342,7 @@ export type CurrentUser = {
   username: string;
   /** Display name: first name, or the username when it is blank. */
   name: string;
-  role: Role;
+  role: UserRole;
 };
 
 export type LoginResult = { ok: true; user: CurrentUser } | { ok: false; error: string };

@@ -4,7 +4,16 @@ import { api } from "@/lib/api";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 
-const LogoutLink = ({ icon, label }: { icon: string; label: string }) => {
+const LogoutLink = ({
+  icon,
+  label,
+  alwaysShowLabel = false,
+}: {
+  icon: string;
+  label: string;
+  /** The sidebar hides the text on small screens; other pages can keep it. */
+  alwaysShowLabel?: boolean;
+}) => {
   const router = useRouter();
 
   const logout = async () => {
@@ -19,7 +28,7 @@ const LogoutLink = ({ icon, label }: { icon: string; label: string }) => {
       className="flex items-center justify-center lg:justify-start gap-4 text-gray-500 py-2 md:px-2 rounded-md hover:bg-AbduhSkyLight"
     >
       <Image src={icon} alt="" width={20} height={20} />
-      <span className="hidden lg:block">{label}</span>
+      <span className={alwaysShowLabel ? "block" : "hidden lg:block"}>{label}</span>
     </button>
   );
 };
