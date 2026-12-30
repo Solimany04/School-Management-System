@@ -6,16 +6,20 @@
 
 Pick a role on the sign-in page to log in with one click, or use these logins (the password is shown on the sign-in page):
 
-| Role | Username | Sees |
-| --- | --- | --- |
-| Admin | `admin1` | everything; can create, edit and delete every record |
-| Teacher | `teacher1` | their classes and lessons; marks attendance, enters results |
-| Student | `student1` | their own timetable, results and attendance |
-| Parent | `parent1` | their children's timetable, results and attendance |
+| Role | Username | School | Sees |
+| --- | --- | --- | --- |
+| Manager | `admin1` | A | everything in School A; can create, edit and delete |
+| Manager | `admin2` | B | everything in School B |
+| Teacher | `teacher1` | A and B | their classes and lessons; marks attendance, enters results |
+| Parent | `parent1` | A and B | their children's timetable, results and attendance |
+| Student | `student1` | A | their own timetable, results and attendance |
+| Platform admin | `platform1` | none | read-only; platform API (schools, requests, audit log) |
 
-Change anything you like: the demo database is wiped and reseeded every night.
+Seeding also creates `student-b1`, a student in School B (no one-click button). The web app has no school switcher yet, so shared accounts open School A; switch with `POST /api/auth/act-as/`.
 
-A role-based school management dashboard (admin, teacher, student, parent) covering teachers, students, parents, classes, subjects, lessons, exams, assignments, results, attendance, events and announcements.
+Change what you like: the demo schools are wiped and reseeded every night.
+
+A multi-school, role-based management dashboard (manager, teacher, student, parent, platform admin) covering teachers, students, parents, classes, subjects, lessons, exams, assignments, results, attendance, events and announcements.
 
 The goal is a real, deployed system: a Django REST API that enforces every permission on the server (role-scoped querysets), behind a Next.js dashboard that talks to it through a typed API client.
 
@@ -35,7 +39,7 @@ One Vercel project serves both apps on one domain, so the browser only ever talk
 
 ```mermaid
 flowchart LR
-  user([Browser<br/>admin / teacher / student / parent])
+  user([Browser<br/>manager / teacher / student / parent / platform])
 
   subgraph vercel["Vercel project (Hobby, Services)"]
     router{{"vercel.json routing<br/>/api/* -> backend<br/>/* -> frontend"}}
@@ -46,8 +50,8 @@ flowchart LR
     end
     subgraph be["backend/ : Django + DRF (WSGI)"]
       auth["Auth: session cookie + CSRF,<br/>JWT for services"]
-      views["ScopedModelViewSet<br/>RolePermission"]
-      qs["QuerySet.for_user(user)<br/>row scoping"]
+      views["ScopedModelViewSet<br/>RolePermission + audit log"]
+      qs["QuerySet.for_user(ctx)<br/>school, then role"]
       models["Models + full_clean()<br/>DB constraints"]
     end
   end
@@ -76,11 +80,13 @@ flowchart LR
 
 ## Backend highlights
 
-- **Permissions on the server, per row.** Every model's `QuerySet.for_user(user)` returns only the rows that user may see; one base ViewSet applies it to every endpoint, so a record out of scope is a 404, not a 403 that leaks its existence. Frontend route guards are UX only.
+- **Multi-school.** One shared database with a `school` column on school-owned data. One login can hold a different role in each school. A test matrix calls every list endpoint against a second school to prove nothing leaks (ADR-017).
+- **Audit and approvals.** Every API write and sign-in goes to an append-only log, protected by a Postgres trigger. Cross-school actions need the platform admin's approval (ADR-018).
+- **Permissions on the server, per row.** Every model's `QuerySet.for_user(ctx)` returns only the rows that membership may see; one base ViewSet applies it to every endpoint, so a record out of scope is a 404, not a 403 that leaks its existence. Frontend route guards are UX only.
 - **Integrity in the database, not just forms.** Check and conditional unique constraints: a result has exactly one of exam or assignment, one result per student per exam, one attendance row per student, lesson and date, positive class capacity. Model validation (`full_clean()`) runs before every save, so a rule violation is a 400 keyed by field, never a 500.
 - **Atomic writes.** A user and their profile are created in one transaction; bulk attendance for a whole class is one upsert in one transaction.
 - **No N+1 queries.** Every list endpoint has a test that fetches it with one batch of data and then three, and fails if the query count grows (all four roles).
-- **Tests and CI/CD.** 390+ pytest tests on real Postgres, including permission tests per role for every endpoint. Migrations run as a deploy step before the new code ships, never on a cold start. Each pull request gets its own Neon database branch and preview deploy.
+- **Tests and CI/CD.** 870+ pytest tests on real Postgres, including permission tests per role for every endpoint. Migrations run as a deploy step before the new code ships, never on a cold start. Each pull request gets its own Neon database branch and preview deploy.
 - **Production settings.** Secure, httpOnly, SameSite cookies, HSTS, 8 hour sessions, JSON-only API with JSON 404/500, throttled login, `check --deploy` clean in CI, security headers on every page.
 
 Decisions and trade-offs are recorded in [docs/decisions.md](docs/decisions.md).
@@ -96,8 +102,19 @@ The tutorial repositories have no license file, so no license is granted here fo
 
 ## Data model
 
+Every school-owned table has a `school` foreign key. The diagram draws only the main links to `SCHOOL`.
+
 ```mermaid
 erDiagram
+  SCHOOL ||--o| SCHOOL_SETTINGS : "has"
+  SCHOOL ||--o{ ROLE : "owns"
+  SCHOOL ||--o{ MEMBERSHIP : "has members"
+  USER ||--o{ MEMBERSHIP : "belongs through"
+  ROLE ||--o{ MEMBERSHIP : "held by"
+  SCHOOL ||--o{ GRADE : "owns"
+  SCHOOL |o--o{ AUDIT_LOG : "null = platform event"
+  SCHOOL ||--o{ PERMISSION_REQUEST : ""
+  MEMBERSHIP ||--o{ PERMISSION_REQUEST : "files"
   USER ||--o| TEACHER : "profile"
   USER ||--o| STUDENT : "profile"
   USER ||--o| PARENT : "profile"
@@ -123,11 +140,23 @@ erDiagram
     int id PK
     string username UK
     string email "UNIQUE if set"
-    string role "admin|teacher|student|parent"
-    bool is_active "people are deactivated, not deleted"
+    bool is_platform_admin
+    bool is_active
+  }
+  ROLE {
+    string code "unique per school"
+    string portal "staff|guardian|student"
+    string reach "school|own_sections|own_children|self"
+  }
+  MEMBERSHIP {
+    int user_id FK
+    int school_id FK
+    int role_id FK
+    bool is_active
   }
   STUDENT {
     int user_id PK, FK
+    int school_id FK
     int parent_id FK
     int school_class_id FK
     string sex
@@ -135,14 +164,14 @@ erDiagram
   }
   SCHOOL_CLASS {
     int id PK
-    string name UK
+    string name "unique per school"
     int capacity "CHECK > 0, enforced on enrol"
     int grade_id FK
     int supervisor_id FK
   }
   LESSON {
     int id PK
-    string day "Sun..Thu"
+    string day "a school working day"
     time start_time
     time end_time "CHECK > start, no overlap per class/teacher"
     int subject_id FK
@@ -168,12 +197,14 @@ erDiagram
 Django apps under `backend/apps/` (design notes in ADR-011):
 
 - `core`: `TimeStampedModel` (created/updated timestamps), `Sex` and `Weekday` enums.
-- `accounts`: `User` (custom, with a `role`).
+- `tenancy`: `School`, `SchoolSettings`, `Role`, `Membership`, `PermissionRequest`, the request context and the platform API.
+- `accounts`: `User` (identity; roles live in memberships).
+- `audit`: the append-only `AuditLog`.
 - `people`: `Parent`, `Teacher`, `Student`. Each profile shares its primary key with its `User`; name and email live on the user. `services.py` creates user + profile atomically.
 - `academics`: `Grade`, `SchoolClass`, `Subject`, `Lesson` (weekly slot), `Exam`, `Assignment`, `Result` (exactly one of exam/assignment), `Attendance` (unique per student, lesson, date).
 - `communication`: `Event`, `Announcement` (no class means school-wide).
 
-The school week runs Sunday to Thursday.
+Each school sets its working days and hours; Sunday to Thursday is the default.
 
 ## API
 
@@ -181,9 +212,11 @@ REST under `/api/`, documented at `/api/docs/` (Swagger) and `/api/schema/` (Ope
 
 - CRUD: `grades`, `subjects`, `classes`, `teachers`, `students`, `parents`, `lessons`, `exams`, `assignments`, `results`, `attendance`, `events`, `announcements`. Lists support `page`, `page_size` (max 100), `search`, `ordering` and filters such as `classId` or `teacherId`.
 - Helpers: `attendance/bulk/` (a whole class in one request), `lookups/*` (form select options), `dashboard/*` (counts, gender counts, weekly attendance), `students/classmates/`, `students/<id>/attendance-rate/`.
-- Auth: `auth/csrf|login|logout|me` (session) and `auth/token/*` (JWT).
+- School: `school/`, `school/settings/`, `permission-requests/`, `audit-log/`.
+- Platform admin: `platform/schools/`, `platform/permission-requests/`, `platform/audit-log/`.
+- Auth: `auth/csrf|login|logout|me|act-as` (session) and `auth/token/*` (JWT).
 
-Every request is scoped on the server: each model's `QuerySet.for_user(user)` returns only the rows that user may see, so a row out of scope is a 404. Writes are checked per role (admins write everything; teachers write exams, assignments, results and attendance for their own lessons only). Model validation runs before every save, so rule violations come back as a 400 keyed by field name. Deleting a person deactivates their account and keeps their history.
+Every request is scoped on the server: each model's `QuerySet.for_user(ctx)` filters by the active school, then by role, so a row out of scope is a 404. Writes are checked per role (managers write everything in their school; teachers write exams, assignments, results and attendance for their own lessons only). Model validation runs before every save, so rule violations come back as a 400 keyed by field name. Deleting a person ends their membership in that school and keeps their history.
 
 ## CI/CD
 
@@ -225,36 +258,31 @@ docker compose up --build
 
 Run the tests inside the container: `docker compose exec backend pytest`. Lint: `docker compose exec backend ruff check .`.
 
-Apply migrations and create the first admin (the `role` is set to `admin` automatically for superusers):
+Apply migrations and create an account for yourself:
 
 ```bash
 docker compose exec backend python manage.py migrate
 docker compose exec backend python manage.py createsuperuser
 ```
 
+A superuser belongs to no school. Use `seed_demo` below for ready-made schools, or set `is_platform_admin` on your user in Django admin and create a school with `POST /api/platform/schools/`.
+
 > The custom `User` model now exists, so migrating is safe. If you migrated a database during PR 1 (before `accounts` existed), reset it once with `docker compose down -v`.
 
 ### Demo data
 
-Fill the database with a small demo school (6 grades, 12 classes, 15 teachers, 25 parents, 50 students, a weekly timetable, exams, assignments, results, four weeks of attendance, events and announcements):
+Fill the database with two demo schools (School A: 6 grades, 12 classes, 15 teachers, 25 parents, 50 students; School B is small), each with a weekly timetable, exams, assignments, results, four weeks of attendance, events and announcements):
 
 ```bash
 docker compose exec backend python manage.py seed_demo
 ```
 
-One login per role is created (password `demo12345` locally; see below):
-
-| Role | Username |
-| --- | --- |
-| admin | `admin1` (also a Django admin superuser) |
-| teacher | `teacher1` |
-| student | `student1` |
-| parent | `parent1` (parent of `student1`) |
+The demo logins are listed at the top of this page, plus `student-b1` (password `demo12345` locally). None of them can open Django admin.
 
 - Safe to run again: it only adds what is missing. Data is deterministic (random seed 42) and dates are relative to today.
 - `DEMO_PASSWORD` sets the password of every demo user. Without it the default `demo12345` is used only when `DEBUG=True`; otherwise the command refuses to run.
 - `--reset` deletes the demo rows (by their known usernames and names; your own data is left alone) and recreates them. It needs `DEBUG=True` or `--yes-really`, so it cannot hit a deployed database by accident.
-- `--wipe` deletes **all** school data and every account except non-demo superusers, then reseeds. Meant for the public demo database only (the nightly demo reset uses it); same `DEBUG=True` / `--yes-really` guard.
+- `--wipe` deletes all data of the two demo schools and their accounts, then reseeds. It keeps non-demo superusers, platform admins, people who also belong to another school, and the audit log. Meant for the public demo database only (the nightly demo reset uses it); same `DEBUG=True` / `--yes-really` guard.
 - `--small` creates a tiny dataset (used by the tests).
 
 ### Authentication
@@ -265,10 +293,10 @@ Two ways in, both under `/api/auth/` (see Swagger for the exact shapes):
 
 1. `GET /api/auth/csrf/` sets the `csrftoken` cookie (204).
 2. `POST /api/auth/login/` with `{"username", "password"}` and the header `X-CSRFToken: <csrftoken cookie>` sets the httpOnly `sessionid` cookie and returns the current user. Bad credentials give 400; login is throttled (default `10/min`, env `LOGIN_THROTTLE_RATE`).
-3. `GET /api/auth/me/` returns `{id, username, role, first_name, last_name, email}`. `POST /api/auth/logout/` returns 204. Not logged in gives 403 (session auth is first, so DRF has no `WWW-Authenticate` header to justify 401).
+3. `GET /api/auth/me/` returns `{id, username, role, first_name, last_name, email, isPlatformAdmin, school, membershipId, memberships}`. `POST /api/auth/logout/` returns 204. Not logged in gives 403 (session auth is first, so DRF has no `WWW-Authenticate` header to justify 401).
 4. Every unsafe request (POST/PUT/PATCH/DELETE) must send `X-CSRFToken`. Django rotates the token on login, so re-read the cookie afterwards.
 
-**Services (AI agent, future mobile): JWT.** `POST /api/auth/token/` returns `access` (10 min, contains a `role` claim) and `refresh` (1 day). `POST /api/auth/token/refresh/` rotates the refresh token and revokes the old one; `POST /api/auth/token/blacklist/` revokes one explicitly. Send `Authorization: Bearer <access>`.
+**Services (AI agent, future mobile): JWT.** `POST /api/auth/token/` returns `access` (10 min, contains `role` and `membership_id` claims) and `refresh` (1 day). Send `membershipId` to pick a school. `POST /api/auth/token/refresh/` rotates the refresh token and revokes the old one; `POST /api/auth/token/blacklist/` revokes one explicitly. Send `Authorization: Bearer <access>`.
 
 ### Frontend
 
@@ -295,4 +323,4 @@ NEXT_PUBLIC_DEMO_PASSWORD=demo12345      # shown under the sign-in form; enables
 
 All pages, containers and forms use `src/lib/api` (in `frontend/`) only. In the browser it calls `/api/...` on the same origin and sends the CSRF token on writes. In server components it calls the app's own origin and forwards the user's cookies, so server-rendered pages see exactly what that user is allowed to see.
 
-Known stubs: photo upload is disabled ("coming soon") and the finance chart uses static sample data (fees arrive in v1.1).
+Known stubs: photo upload is disabled ("coming soon") and the finance chart uses static sample data (fees arrive in v1.4).
