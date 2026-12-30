@@ -16,7 +16,7 @@ urlpatterns = [
                 path("", include("apps.people.urls")),  # api/teachers|students|parents/
                 path("", include("apps.communication.urls")),  # api/events|announcements/
                 path("", include("apps.audit.urls")),  # api/audit-log/
-                path("", include("apps.tenancy.urls")),  # api/permission-requests/
+                path("", include("apps.tenancy.urls")),  # api/school/, api/permission-requests/
                 path("platform/", include("apps.tenancy.platform_urls")),  # api/platform/...
                 path("lookups/", include("apps.academics.lookup_urls")),  # dropdown options
                 path("dashboard/", include("apps.academics.dashboard_urls")),  # aggregates

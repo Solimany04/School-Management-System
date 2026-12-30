@@ -9,6 +9,9 @@ router.register(
 )
 
 urlpatterns = [
+    # "school" is singular: it is always the caller's own, so there is no list and no id.
+    path("school/", views.CurrentSchoolView.as_view(), name="current-school"),
+    path("school/settings/", views.SchoolSettingsView.as_view(), name="school-settings"),
     # Declared before the router so "action-types" is not read as a request id.
     path(
         "permission-requests/action-types/",

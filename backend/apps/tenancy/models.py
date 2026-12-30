@@ -56,6 +56,24 @@ def default_languages():
     return ["en"]
 
 
+# Every classmate field a school could ever allow. Private data (address, birthday, blood type,
+# phone, parent) is deliberately not in this list, so no setting can expose it.
+CLASSMATE_ALLOWED_FIELDS = ("name", "surname", "img", "email")
+
+DEFAULT_CLASSMATE_FIELDS = ("name", "surname", "img")
+
+
+def default_classmate_fields():
+    return list(DEFAULT_CLASSMATE_FIELDS)
+
+
+def validate_classmate_fields(value):
+    """A JSONField accepts any JSON, so check the shape ourselves."""
+    if not isinstance(value, list) or any(f not in CLASSMATE_ALLOWED_FIELDS for f in value):
+        allowed = ", ".join(CLASSMATE_ALLOWED_FIELDS)
+        raise ValidationError(f"Must be a list using only: {allowed}.")
+
+
 class SchoolSettings(TimeStampedModel):
     """Per-school options. One row per school (`school` is also the primary key)."""
 
@@ -66,6 +84,11 @@ class SchoolSettings(TimeStampedModel):
     default_language = models.CharField(max_length=8, default="en")
     contract_branding = models.JSONField(default=dict, blank=True)  # set by the contract
     current_branding = models.JSONField(default=dict, blank=True)  # what the school shows now
+    # What a student sees about classmates. Field validators run in full_clean() (so also in
+    # the Django admin). blank=True allows [], meaning "show only the id".
+    classmate_fields = models.JSONField(
+        default=default_classmate_fields, blank=True, validators=[validate_classmate_fields]
+    )
 
     class Meta:
         verbose_name_plural = "school settings"

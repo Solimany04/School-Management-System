@@ -1,19 +1,20 @@
 """What one student may see about their classmates.
 
-Today this is one fixed choice (owner, 2026-12-10): name and photo only. With
-multi-tenancy (ADR-013) each school will pick its own set from the admin dashboard,
-so this becomes a per-school setting read here; callers do not change.
+Each school picks its own set (`SchoolSettings.classmate_fields`); a manager changes it with
+PATCH /api/school/settings/. The list of fields a school can choose from is fixed in
+`apps.tenancy.models` (people may import tenancy, never the other way round).
 """
 
-# Every field a school could ever allow. Private data (address, birthday, blood type,
-# phone, parent) is deliberately not in this list, so no setting can expose it.
-CLASSMATE_ALLOWED_FIELDS = ("name", "surname", "img", "email")
+from apps.tenancy.models import CLASSMATE_ALLOWED_FIELDS, DEFAULT_CLASSMATE_FIELDS
 
-DEFAULT_CLASSMATE_FIELDS = ("name", "surname", "img")
+__all__ = ["CLASSMATE_ALLOWED_FIELDS", "DEFAULT_CLASSMATE_FIELDS", "classmate_fields"]
 
 
 def classmate_fields(ctx) -> tuple[str, ...]:
-    """Fields the caller (a RequestContext) may see on a classmate.
-
-    Later: read `ctx.school`'s settings."""
-    return DEFAULT_CLASSMATE_FIELDS
+    """Fields the caller (a RequestContext) may see on a classmate, from their school's
+    settings. The default applies when there is no school or no settings row."""
+    # A missing one-to-one row raises an AttributeError subclass, so getattr gives None.
+    settings = getattr(ctx.school, "settings", None)
+    if settings is None:
+        return DEFAULT_CLASSMATE_FIELDS
+    return tuple(settings.classmate_fields)
