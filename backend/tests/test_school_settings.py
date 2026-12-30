@@ -30,7 +30,10 @@ def test_every_kind_reads_the_school(kind, users, school, client_for):
     data = res.json()
     assert set(data) == {"id", "slug", "name", "status", "timezone", "settings"}
     assert data["id"] == school.pk and data["name"] == {"en": "School A"}
-    expected = {"enabledLanguages", "defaultLanguage", "currentBranding", "classmateFields"}
+    expected = {
+        "enabledLanguages", "defaultLanguage", "currentBranding", "classmateFields",
+        "workingDays", "dayStartsAt", "dayEndsAt",
+    }  # fmt: skip
     if kind == "admin":
         expected.add("contractBranding")  # managers only
     assert set(data["settings"]) == expected
@@ -112,6 +115,62 @@ def test_invalid_values_are_400(body, field, users, school, client_for):
     assert res.status_code == 400
     assert field in res.json()
     assert not AuditLog.objects.filter(action=ACTION).exists()
+
+
+def test_manager_changes_the_week_and_hours(users, school, client_for):
+    body = {
+        "workingDays": ["FRIDAY", "MONDAY"],
+        "dayStartsAt": "08:00",
+        "dayEndsAt": "16:30",
+    }
+    res = patch(client_for(users["admin"]), body)
+    assert res.status_code == 200, res.json()
+    assert res.json()["workingDays"] == ["MONDAY", "FRIDAY"]  # week order
+    data = client_for(users["student"]).get(URL).json()["settings"]
+    assert data["workingDays"] == ["MONDAY", "FRIDAY"]
+    assert (data["dayStartsAt"], data["dayEndsAt"]) == ("08:00:00", "16:30:00")
+
+    log = AuditLog.objects.get(action=ACTION)
+    assert log.before == {
+        "working_days": ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY"],
+        "day_starts_at": "07:30:00",
+        "day_ends_at": "15:00:00",
+    }
+    assert log.after == {
+        "working_days": ["MONDAY", "FRIDAY"],
+        "day_starts_at": "08:00:00",
+        "day_ends_at": "16:30:00",
+    }
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"workingDays": []}, "workingDays"),
+        ({"workingDays": ["MONDAY", "MONDAY"]}, "workingDays"),
+        ({"workingDays": ["FUNDAY"]}, "workingDays"),
+        ({"workingDays": "MONDAY"}, "workingDays"),
+        ({"dayStartsAt": "soon"}, "dayStartsAt"),
+        ({"dayEndsAt": "07:30"}, "dayEndsAt"),  # not after the start
+        ({"dayStartsAt": "10:00", "dayEndsAt": "09:00"}, "dayEndsAt"),
+    ],
+)
+def test_invalid_week_and_hours_are_400(body, field, users, school, client_for):
+    res = patch(client_for(users["admin"]), body)
+    assert res.status_code == 400
+    assert field in res.json(), res.json()
+    row = settings_of(school)
+    assert len(row.working_days) == 5 and str(row.day_ends_at) == "15:00:00"
+    assert not AuditLog.objects.filter(action=ACTION).exists()
+
+
+@pytest.mark.parametrize("value", [[], ["MONDAY", "MONDAY"], ["FUNDAY"], "MONDAY", [["MONDAY"]]])
+def test_model_refuses_invalid_working_days(value, school):
+    row = settings_of(school)
+    row.working_days = value
+    with pytest.raises(ValidationError) as e:
+        row.full_clean()
+    assert "working_days" in e.value.message_dict
 
 
 @pytest.mark.parametrize("value", [["phone"], "name", {"name": True}])

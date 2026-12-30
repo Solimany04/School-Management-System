@@ -228,7 +228,9 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,  # don't list the schema endpoint inside itself
     # Document both auth schemes: the session cookie and the JWT bearer header.
     # School.Status and PermissionRequest.Status are both called "status"; give them clear names.
+    # Weekday is used by two differently named fields (day, workingDays).
     "ENUM_NAME_OVERRIDES": {
+        "WeekdayEnum": "apps.core.models.Weekday",
         "SchoolStatusEnum": "apps.tenancy.models.School.Status",
         "PermissionRequestStatusEnum": "apps.tenancy.models.PermissionRequest.Status",
     },
