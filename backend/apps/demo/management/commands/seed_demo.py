@@ -12,6 +12,7 @@ How it behaves:
 - One transaction: if anything fails, nothing is written.
 - Two schools (demo-a, demo-b). One teacher and one parent belong to both, so switching
   schools and keeping schools apart can be tried on real data.
+- No demo account can open the Django admin site: none is staff or superuser.
 """
 
 import os
@@ -40,6 +41,7 @@ from apps.communication.models import Announcement, Event
 from apps.core.models import Weekday, school_weekday, week_start
 from apps.demo.plan import (
     FULL,
+    PLATFORM_ADMIN,
     SMALL,
     Plan,
     SchoolSpec,
@@ -66,6 +68,7 @@ LOGINS = [
     ("student1", "student in school A"),
     ("student-b1", "student in school B"),
     ("parent1", "parent in both schools"),
+    (PLATFORM_ADMIN, "platform admin"),
 ]
 MODELS = [
     User, Membership, Grade, Subject, SchoolClass, Teacher, Parent, Student, Lesson,
@@ -117,6 +120,7 @@ class Command(BaseCommand):
             for number, (plan, school) in enumerate(zip(plans, schools, strict=True)):
                 self.school = school
                 self._seed(plan, today, random.Random(1042 + number))
+            self._platform_admin()
             self._set_passwords(plans, password)
         self._summary(before, password)
 
@@ -249,23 +253,36 @@ class Command(BaseCommand):
         # Hash the password ONCE. PBKDF2 takes ~0.2 s per hash, so hashing per user would add
         # ~20 s. People are created with an unusable password, then all get this one hash.
         # (Also means re-running with a new DEMO_PASSWORD updates the demo logins.)
-        usernames = [name for plan in plans for name in plan.usernames]
-        User.objects.filter(username__in=usernames).update(password=make_password(password))
+        usernames = [PLATFORM_ADMIN, *(name for plan in plans for name in plan.usernames)]
+        # Also strips the Django admin rights an earlier seed gave admin1 (and admin2).
+        User.objects.filter(username__in=usernames).update(
+            password=make_password(password), is_staff=False, is_superuser=False
+        )
 
     def _admins(self, plan: Plan) -> None:
         for username in plan.admins:
             user = User.objects.filter(username=username).first()
             if user is None:
-                # Superuser so the demo admin can also open the Django admin site.
-                user = User.objects.create_superuser(
-                    username, f"{username}@example.com", password=None
-                )
+                user = User.objects.create_user(username, f"{username}@example.com", password=None)
             self._ensure_membership(user, "manager")
             # A demo manager manages one school. (Earlier seeds made admin2 a second manager
             # of school A.) End, don't delete: history can point at a membership.
             Membership.objects.filter(user=user, is_active=True).exclude(school=self.school).update(
                 is_active=False, left_on=timezone.localdate(), updated_at=timezone.now()
             )
+
+    def _platform_admin(self) -> None:
+        """A flag on the user, no membership. Reasserted on every run: the login is public."""
+        user = User.objects.filter(username=PLATFORM_ADMIN).first()
+        if user is None:
+            user = User.objects.create_user(
+                PLATFORM_ADMIN, f"{PLATFORM_ADMIN}@example.com", password=None
+            )
+        user.is_platform_admin = user.is_active = True
+        user.save(update_fields=["is_platform_admin", "is_active", "updated_at"])
+        Membership.objects.filter(user=user, is_active=True).update(
+            is_active=False, left_on=timezone.localdate(), updated_at=timezone.now()
+        )
 
     def _ensure_membership(self, user: User, role_code: str) -> None:
         """Make sure `user` is an active member of this school with that default role.

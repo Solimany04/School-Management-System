@@ -166,8 +166,8 @@ def test_every_seeded_person_has_the_matching_membership(seed):
         assert membership.role.code == expected[username.rstrip("0123456789")]
         assert membership.is_active
     # One membership each, plus a second one for the shared teacher and parent.
-    assert Membership.objects.count() == User.objects.count() + 2
-    assert User.objects.get(username="admin1").is_superuser  # still a superuser for now
+    # (platform1 has none.)
+    assert Membership.objects.count() == User.objects.count() + 2 - 1
 
 
 def test_reset_and_wipe_drop_demo_memberships_but_keep_school_and_roles(seed):
@@ -310,3 +310,27 @@ def test_wipe_never_touches_a_non_demo_school(seed, factory):
     seed("--wipe", "--yes-really")
     seed("--reset", "--yes-really")
     assert Student.objects.filter(pk=student.pk, school=other).exists()
+
+
+def test_platform_admin_has_the_flag_and_no_membership(seed, api):
+    seed()
+    user = User.objects.get(username="platform1")
+    assert user.is_platform_admin
+    assert not user.memberships.exists()
+    response = api.post("/api/auth/login/", {"username": "platform1", "password": "demo-test-pass"})
+    assert response.json()["role"] == "platform"
+
+
+def test_no_demo_account_is_staff_or_superuser(seed):
+    seed()
+    assert not User.objects.filter(is_superuser=True).exists()
+    assert not User.objects.filter(is_staff=True).exists()
+
+
+@pytest.mark.parametrize("flags", [(), ("--reset", "--yes-really"), ("--wipe", "--yes-really")])
+def test_an_old_superuser_admin1_loses_django_admin_access(seed, flags):
+    seed()
+    User.objects.filter(username="admin1").update(is_superuser=True, is_staff=True)
+    seed(*flags)
+    admin = User.objects.get(username="admin1")
+    assert not admin.is_superuser and not admin.is_staff

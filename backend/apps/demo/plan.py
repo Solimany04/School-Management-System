@@ -91,6 +91,9 @@ SCHOOL_B = SchoolSpec(
     first_lesson_hour=13,
 )
 
+# Runs the whole service, belongs to no school.
+PLATFORM_ADMIN = "platform1"
+
 B_EVENTS = [
     ("School B Open Day", "Families are welcome to visit.", 5, True),
     ("School B Art Show", "Class art show.", 12, False),
