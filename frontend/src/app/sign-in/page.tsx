@@ -20,11 +20,14 @@ type LoginSchema = z.infer<typeof loginSchema>;
 // the demo database is wiped and reseeded every night, so visitors can't break it for long.
 const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD;
 const DEMO_LOGINS = [
-  { role: "Admin", username: "admin1" },
-  { role: "Teacher", username: "teacher1" },
+  { role: "Admin (School A)", username: "admin1" },
+  { role: "Admin (School B)", username: "admin2" },
+  { role: "Teacher (both schools)", username: "teacher1" },
+  { role: "Parent (both schools)", username: "parent1" },
   { role: "Student", username: "student1" },
-  { role: "Parent", username: "parent1" },
+  { role: "Platform admin", username: "platform1" },
 ] as const;
+const DEMO_USERNAMES = DEMO_LOGINS.map(({ username }) => username).join(", ");
 
 const LoginPage = () => {
   const router = useRouter();
@@ -122,14 +125,13 @@ const LoginPage = () => {
                 </button>
               ))}
             </div>
-            <p className="text-xs text-gray-400">
-              Demo logins: admin1, teacher1, student1, parent1 (password:{" "}
-              {DEMO_PASSWORD})
+            <p className="text-xs text-gray-400 max-w-64">
+              Demo logins: {DEMO_USERNAMES} (password: {DEMO_PASSWORD})
             </p>
           </div>
         ) : (
-          <p className="text-xs text-gray-400">
-            Demo logins: admin1, teacher1, student1, parent1
+          <p className="text-xs text-gray-400 max-w-64">
+            Demo logins: {DEMO_USERNAMES}
           </p>
         )}
       </form>
