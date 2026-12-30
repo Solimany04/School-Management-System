@@ -10,6 +10,8 @@ How it behaves:
 - Idempotent: every row is looked up first (by username, name, title...), so a second run
   creates nothing new (except attendance for days that have passed since the last run).
 - One transaction: if anything fails, nothing is written.
+- Two schools (demo-a, demo-b). One teacher and one parent belong to both, so switching
+  schools and keeping schools apart can be tried on real data.
 """
 
 import os
@@ -20,6 +22,7 @@ from django.conf import settings
 from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.academics.models import (
@@ -35,27 +38,34 @@ from apps.academics.models import (
 from apps.accounts.models import User
 from apps.communication.models import Announcement, Event
 from apps.core.models import Weekday, school_weekday, week_start
-from apps.demo.plan import FULL, SMALL, Plan, build_plan
+from apps.demo.plan import (
+    FULL,
+    SMALL,
+    Plan,
+    SchoolSpec,
+    build_plan,
+    build_school_b_plan,
+)
 from apps.people.models import Parent, Student, Teacher
 from apps.people.services import add_membership, create_parent, create_student, create_teacher
 from apps.tenancy.models import (
-    DEFAULT_DAY_ENDS_AT,
-    DEFAULT_DAY_STARTS_AT,
     Membership,
+    PermissionRequest,
     School,
     SchoolSettings,
-    default_working_days,
+    default_classmate_fields,
+    default_languages,
 )
 from apps.tenancy.services import create_school
 
-SCHOOL_SLUG = "demo-a"
-SCHOOL_NAME = {"en": "Demo School A"}
 DEFAULT_PASSWORD = "demo12345"  # only ever used when DEBUG is on
 LOGINS = [
-    ("admin1", "admin"),
-    ("teacher1", "teacher"),
-    ("student1", "student"),
-    ("parent1", "parent"),
+    ("admin1", "manager of school A"),
+    ("admin2", "manager of school B"),
+    ("teacher1", "teacher in both schools"),
+    ("student1", "student in school A"),
+    ("student-b1", "student in school B"),
+    ("parent1", "parent in both schools"),
 ]
 MODELS = [
     User, Membership, Grade, Subject, SchoolClass, Teacher, Parent, Student, Lesson,
@@ -65,7 +75,7 @@ WEEKDAY_INDEX = {d.value: i for i, d in enumerate(Weekday)}
 
 
 class Command(BaseCommand):
-    help = "Create (or top up) deterministic demo data: one login per role plus a full school."
+    help = "Create (or top up) deterministic demo data: two schools with a login per role."
 
     def add_arguments(self, parser):
         parser.add_argument("--reset", action="store_true", help="Delete the demo data first.")
@@ -90,20 +100,24 @@ class Command(BaseCommand):
 
         scale = SMALL if options["small"] else FULL
         today = timezone.localdate()
-        plan = build_plan(scale, random.Random(42), today)
+        plan_a = build_plan(scale, random.Random(42), today)
+        plans = [plan_a, build_school_b_plan(plan_a, random.Random(43), today)]
         before = {m: m.objects.count() for m in MODELS}
 
         # atomic(): all-or-nothing. A failure halfway rolls back everything below.
         with transaction.atomic():
-            # Get-or-create: --reset/--wipe delete school CONTENT but keep the School row itself.
-            self.school = School.objects.filter(slug=SCHOOL_SLUG).first() or create_school(
-                slug=SCHOOL_SLUG, name=SCHOOL_NAME
-            )
+            # --reset/--wipe delete school CONTENT but keep the School rows themselves.
+            schools = [self._school(plan.school, restore=options["wipe"]) for plan in plans]
+            # Both schools are emptied before either is seeded: people are shared.
             if options["wipe"]:
-                self._wipe(plan)
+                self._wipe(plans, schools)
             elif options["reset"]:
-                self._reset(plan)
-            self._seed(plan, password, today)
+                self._reset(plans, schools)
+            # School A first: it creates the two people School B then adds as members.
+            for number, (plan, school) in enumerate(zip(plans, schools, strict=True)):
+                self.school = school
+                self._seed(plan, today, random.Random(1042 + number))
+            self._set_passwords(plans, password)
         self._summary(before, password)
 
     # ---- settings -------------------------------------------------------------------------
@@ -116,71 +130,112 @@ class Command(BaseCommand):
             return DEFAULT_PASSWORD
         raise CommandError("Set DEMO_PASSWORD (the default password is only allowed in DEBUG).")
 
+    # ---- schools --------------------------------------------------------------------------
+
+    def _school(self, spec: SchoolSpec, *, restore: bool) -> School:
+        """Get or create the school. A new school, or `restore` (--wipe), gets all the seeded
+        settings. Otherwise only empty branding is filled, so a plain run changes nothing
+        a manager chose."""
+        school = School.objects.filter(slug=spec.slug).first()
+        created = school is None
+        if created:
+            school = create_school(slug=spec.slug, name={"en": spec.name})
+        elif restore:
+            school.name = {"en": spec.name}
+            school.status = School.Status.ACTIVE
+            school.save(update_fields=["name", "status", "updated_at"])
+
+        row, _ = SchoolSettings.objects.get_or_create(school=school)
+        if created or restore:
+            row.enabled_languages = default_languages()
+            row.default_language = "en"
+            row.classmate_fields = default_classmate_fields()
+            row.working_days = list(spec.working_days)
+            row.day_starts_at = spec.day_starts_at
+            row.day_ends_at = spec.day_ends_at
+            row.contract_branding = {}
+            row.current_branding = {}
+        row.contract_branding = row.contract_branding or dict(spec.contract_branding)
+        row.current_branding = row.current_branding or dict(spec.current_branding)
+        row.full_clean()
+        row.save()
+        return school
+
     # ---- reset ----------------------------------------------------------------------------
 
-    def _reset(self, plan: Plan) -> None:
-        """Delete only rows named in the plan. Order matters: PROTECT blocks deleting a parent
-        or class while students exist, and a teacher while lessons exist."""
+    def _reset(self, plans: list[Plan], schools: list[School]) -> None:
+        """Delete only rows named in the plans. Order matters: PROTECT blocks deleting a parent
+        or class while students exist, and a teacher while lessons exist, so each step covers
+        both schools before the next starts."""
+
+        def named(group: str) -> set[str]:
+            return {p.username for plan in plans for p in getattr(plan, group)}
+
+        admins = {name for plan in plans for name in plan.admins}
+        # A request protects the membership that filed it, so it goes first.
+        PermissionRequest.objects.filter(
+            school__in=schools,
+            requested_by__user__username__in=[*admins, *named("teachers")],
+        ).delete()
         # Deleting a User also deletes their memberships (CASCADE); School and Role rows stay.
         users = User.objects.filter
-        users(username__in=[p.username for p in plan.students]).delete()  # cascades profiles
-        users(username__in=[p.username for p in plan.parents]).delete()
+        users(username__in=named("students")).delete()  # cascades profiles
+        users(username__in=named("parents")).delete()
         # Deleting classes cascades lessons, exams, assignments, results, attendance, events.
-        mine = {"school": self.school}  # only this school's rows (other schools may share names)
-        SchoolClass.objects.filter(name__in=[c[0] for c in plan.classes], **mine).delete()
-        users(username__in=[p.username for p in plan.teachers]).delete()
-        users(username__in=plan.admins).delete()
-        Subject.objects.filter(name__in=plan.subjects, **mine).delete()
-        levels = range(1, plan.scale.grades + 1)
-        Grade.objects.filter(level__in=levels, classes__isnull=True, **mine).delete()
-        Event.objects.filter(
-            title__in=[e[0] for e in plan.events], school_class=None, **mine
-        ).delete()
-        Announcement.objects.filter(
-            title__in=[a[0] for a in plan.announcements], school_class=None, **mine
-        ).delete()
+        for plan, school in zip(plans, schools, strict=True):
+            SchoolClass.objects.filter(
+                name__in=[c[0] for c in plan.classes], school=school
+            ).delete()
+        users(username__in=named("teachers")).delete()
+        users(username__in=admins).delete()
+        for plan, school in zip(plans, schools, strict=True):
+            mine = {"school": school}  # only this school's rows (other schools may share names)
+            Subject.objects.filter(name__in=plan.subjects, **mine).delete()
+            levels = [c[1] for c in plan.classes]
+            Grade.objects.filter(level__in=levels, classes__isnull=True, **mine).delete()
+            Event.objects.filter(
+                title__in=[e[0] for e in plan.events], school_class=None, **mine
+            ).delete()
+            Announcement.objects.filter(
+                title__in=[a[0] for a in plan.announcements], school_class=None, **mine
+            ).delete()
 
-    def _wipe(self, plan: Plan) -> None:
-        """Delete everything visitors could have added or changed on the public demo.
+    def _wipe(self, plans: list[Plan], schools: list[School]) -> None:
+        """Delete everything visitors could have added or changed in the demo schools.
 
-        `--reset` only removes rows the plan names, so a student a visitor added to a demo class
-        (PROTECT) or a renamed class would survive or even block it. On the demo database
+        `--reset` only removes rows the plans name, so a student a visitor added to a demo class
+        (PROTECT) or a renamed class would survive or even block it. In the demo schools
         everything is demo data, so delete it all. Superusers that are not demo logins (the
-        owner's own account) are kept. Order: students and parents before classes (PROTECT),
-        classes before teachers (lessons), then the rest.
+        owner's own account), platform admins, and people who also belong to another school
+        are kept. Audit rows are never deleted. Order: requests (they protect memberships),
+        students and parents before classes (PROTECT), classes before teachers (lessons).
         """
-        school = self.school
-        # A visitor may have changed the week or the hours; the seeded timetable needs the
-        # defaults back.
-        SchoolSettings.objects.filter(school=school).update(
-            working_days=default_working_days(),
-            day_starts_at=DEFAULT_DAY_STARTS_AT,
-            day_ends_at=DEFAULT_DAY_ENDS_AT,
+        PermissionRequest.objects.filter(school__in=schools).delete()
+        students = Student.objects.filter(school__in=schools).values("pk")
+        User.objects.filter(pk__in=students).delete()  # cascades profiles, results, attendance
+        SchoolClass.objects.filter(school__in=schools).delete()  # cascades lessons, exams, ...
+        Event.objects.filter(school__in=schools).delete()
+        Announcement.objects.filter(school__in=schools).delete()
+
+        demo_logins = [name for plan in plans for name in plan.usernames]
+        owners = User.objects.filter(is_superuser=True).exclude(username__in=demo_logins)
+        elsewhere = Membership.objects.exclude(school__in=schools).values("user")
+        (
+            User.objects.filter(memberships__school__in=schools)
+            .exclude(pk__in=owners)
+            .exclude(is_platform_admin=True)
+            .exclude(pk__in=elsewhere)
+            # A parent who still has a child in another school stays (PROTECT).
+            .exclude(pk__in=Student.objects.values("parent"))
+            .delete()
         )
-        students = User.objects.filter(pk__in=Student.objects.filter(school=school).values("pk"))
-        students.delete()  # cascades profiles, results, attendance, memberships
-        # After their children (PROTECT); a parent whose children are in another school stays.
-        User.objects.filter(memberships__school=school, memberships__role__code="guardian").exclude(
-            pk__in=Student.objects.values("parent")
-        ).delete()
-        SchoolClass.objects.filter(school=school).delete()  # cascades lessons, exams, ...
-        Event.objects.filter(school=school).delete()
-        Announcement.objects.filter(school=school).delete()
-        # Everyone else who belongs to this school (teachers, demo admins, ...) goes, except
-        # superusers that are not demo logins (the owner), platform admins, and people who
-        # also belong to another school.
-        keep = User.objects.filter(is_superuser=True).exclude(username__in=plan.admins)
-        elsewhere = Membership.objects.exclude(school=school).values("user")
-        User.objects.filter(memberships__school=school).exclude(pk__in=keep).exclude(
-            is_platform_admin=True
-        ).exclude(pk__in=elsewhere).delete()
-        Subject.objects.filter(school=school).delete()
-        Grade.objects.filter(school=school).delete()
+        Subject.objects.filter(school__in=schools).delete()
+        Grade.objects.filter(school__in=schools).delete()
 
     # ---- seed -----------------------------------------------------------------------------
 
-    def _seed(self, plan: Plan, password: str, today: date) -> None:
-        rng = random.Random(1042)  # for results/attendance, drawn after the plan's own rng
+    def _seed(self, plan: Plan, today: date, rng: random.Random) -> None:
+        """Seed one school (`self.school`). `rng` draws results and attendance."""
         self._admins(plan)
         subjects = self._subjects_grades_classes(plan)
         self._people(plan, subjects)
@@ -189,10 +244,13 @@ class Command(BaseCommand):
         self._work_and_results(plan, today, rng)
         self._attendance(plan, today, rng)
         self._communication(plan, today)
+
+    def _set_passwords(self, plans: list[Plan], password: str) -> None:
         # Hash the password ONCE. PBKDF2 takes ~0.2 s per hash, so hashing per user would add
         # ~20 s. People are created with an unusable password, then all get this one hash.
         # (Also means re-running with a new DEMO_PASSWORD updates the demo logins.)
-        User.objects.filter(username__in=plan.usernames).update(password=make_password(password))
+        usernames = [name for plan in plans for name in plan.usernames]
+        User.objects.filter(username__in=usernames).update(password=make_password(password))
 
     def _admins(self, plan: Plan) -> None:
         for username in plan.admins:
@@ -203,18 +261,26 @@ class Command(BaseCommand):
                     username, f"{username}@example.com", password=None
                 )
             self._ensure_membership(user, "manager")
+            # A demo manager manages one school. (Earlier seeds made admin2 a second manager
+            # of school A.) End, don't delete: history can point at a membership.
+            Membership.objects.filter(user=user, is_active=True).exclude(school=self.school).update(
+                is_active=False, left_on=timezone.localdate(), updated_at=timezone.now()
+            )
 
     def _ensure_membership(self, user: User, role_code: str) -> None:
-        """Make sure `user` is an active member of the demo school with that default role.
+        """Make sure `user` is an active member of this school with that default role.
 
         Newly created people already got theirs from the services; this tops up people from
         an earlier run (for example demo users that existed before memberships did).
         """
-        has = Membership.objects.filter(
-            user=user, school=self.school, role__code=role_code, is_active=True
-        )
-        if not has.exists():
+        membership = Membership.objects.filter(
+            user=user, school=self.school, role__code=role_code
+        ).first()
+        if membership is None:
             add_membership(user, self.school, role_code)
+        elif not membership.is_active:
+            membership.is_active, membership.left_on = True, None
+            membership.save(update_fields=["is_active", "left_on", "updated_at"])
 
     def _subjects_grades_classes(self, plan: Plan) -> dict:
         # get_or_create returns (object, created). Small tables: full_clean() each new row.
@@ -263,6 +329,10 @@ class Command(BaseCommand):
                     email=p.email, phone=p.phone, address=p.address, blood_type=p.blood_type,
                     sex=p.sex, birthday=p.birthday, subject_ids=[subjects[p.subject].pk], **common,
                 )  # fmt: skip
+        # The shared teacher already exists: add this school's subject to their profile.
+        for p in plan.teachers:
+            if p.username in existing:
+                Teacher.objects.get(user__username=p.username).subjects.add(subjects[p.subject])
         # Supervisors need teachers to exist first.
         teacher_pk = dict(
             User.objects.filter(username__in=[t.username for t in plan.teachers]).values_list(
@@ -297,8 +367,9 @@ class Command(BaseCommand):
         ]
         for code, usernames in groups:
             # One query for who already has it, so a full seed does not ask once per person.
+            # Ended memberships count too: adding a second one would break the unique rule.
             have = Membership.objects.filter(
-                school=self.school, role__code=code, is_active=True, user__username__in=usernames
+                school=self.school, role__code=code, user__username__in=usernames
             ).values("user__username")
             for user in User.objects.filter(username__in=usernames).exclude(username__in=have):
                 add_membership(user, self.school, code)
@@ -312,7 +383,9 @@ class Command(BaseCommand):
         # per lesson (Lesson.clean() would do 2 queries each; slow against a remote database).
         busy: dict[tuple, list[tuple[time, time]]] = {}
         existing = set()
-        for lesson in Lesson.objects.filter(school=self.school):
+        # The shared teacher's lessons in the other school count too: one person, one place.
+        ours = Q(school=self.school) | Q(teacher_id__in=teachers.values())
+        for lesson in Lesson.objects.filter(ours):
             existing.add((lesson.school_class_id, lesson.day, lesson.start_time))
             for key in (("c", lesson.school_class_id), ("t", lesson.teacher_id)):
                 busy.setdefault((*key, lesson.day), []).append((lesson.start_time, lesson.end_time))
@@ -461,4 +534,4 @@ class Command(BaseCommand):
         shown = password if password == DEFAULT_PASSWORD else "(value of DEMO_PASSWORD)"
         out("\nLogins")
         for username, role in LOGINS:
-            out(f"  {role:<8} {username:<10} password: {shown}")
+            out(f"  {username:<11} {role:<24} password: {shown}")

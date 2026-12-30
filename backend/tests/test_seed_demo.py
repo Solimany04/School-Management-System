@@ -16,8 +16,11 @@ from apps.academics.models import (
     Subject,
 )
 from apps.accounts.models import User
+from apps.audit.models import AuditLog
 from apps.communication.models import Announcement, Event
 from apps.people.models import Parent, Student, Teacher
+from apps.people.services import add_membership
+from apps.tenancy.models import PermissionRequest
 
 MODELS = [
     User, Grade, Subject, SchoolClass, Teacher, Parent, Student, Lesson,
@@ -162,7 +165,8 @@ def test_every_seeded_person_has_the_matching_membership(seed):
         membership = Membership.objects.get(user__username=username, school=school)
         assert membership.role.code == expected[username.rstrip("0123456789")]
         assert membership.is_active
-    assert Membership.objects.count() == User.objects.count()
+    # One membership each, plus a second one for the shared teacher and parent.
+    assert Membership.objects.count() == User.objects.count() + 2
     assert User.objects.get(username="admin1").is_superuser  # still a superuser for now
 
 
@@ -196,3 +200,113 @@ def test_seeded_lessons_are_valid_after_a_visitor_changed_the_week(seed):
     seed("--wipe", "--yes-really")
     for lesson in Lesson.objects.all():
         lesson.full_clean()  # working day, school hours and no overlaps
+
+
+def test_two_schools_with_their_own_branding_and_week(seed):
+    from apps.tenancy.models import SchoolSettings
+
+    seed()
+    a, b = (SchoolSettings.objects.get(school__slug=slug) for slug in ("demo-a", "demo-b"))
+    for field in ("contract_branding", "current_branding"):
+        assert getattr(a, field) and getattr(b, field)
+        assert getattr(a, field) != getattr(b, field)
+    assert a.contract_branding != a.current_branding
+    assert b.working_days == ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"]
+    assert Lesson.objects.filter(school__slug="demo-b").exists()
+    for lesson in Lesson.objects.all():
+        lesson.full_clean()  # own school's week and hours; no teacher in two places at once
+
+
+def test_teacher_and_parent_are_shared_between_the_schools(seed):
+    from apps.tenancy.models import Membership
+
+    seed()
+    for username, role in (("teacher1", "teacher"), ("parent1", "guardian")):
+        memberships = Membership.objects.filter(user__username=username, is_active=True)
+        assert {(m.school.slug, m.role.code) for m in memberships} == {
+            ("demo-a", role),
+            ("demo-b", role),
+        }
+    for slug in ("demo-a", "demo-b"):
+        assert Lesson.objects.filter(school__slug=slug, teacher__user__username="teacher1").exists()
+        assert Student.objects.filter(school__slug=slug, parent__user__username="parent1").exists()
+
+
+def test_each_manager_manages_one_school_and_sees_only_its_students(seed, api):
+    from apps.tenancy.models import Membership
+
+    seed()
+    for username, slug in (("admin1", "demo-a"), ("admin2", "demo-b")):
+        assert [
+            (m.school.slug, m.role.code)
+            for m in Membership.objects.filter(user__username=username, is_active=True)
+        ] == [(slug, "manager")]
+        api.force_authenticate(User.objects.get(username=username))
+        response = api.get("/api/students/?page_size=100")
+        assert response.status_code == 200
+        seen = {row["id"] for row in response.json()["results"]}
+        mine = Student.objects.filter(school__slug=slug).values_list("pk", flat=True)
+        assert seen == set(mine)
+
+
+def test_a_plain_run_moves_an_old_second_manager_to_school_b(seed):
+    from apps.tenancy.models import Membership, School
+    from apps.tenancy.services import create_school
+
+    # What an earlier full seed left behind: admin2 as a second manager of school A.
+    school_a = create_school(slug="demo-a", name={"en": "Demo School A"})
+    old = User.objects.create_superuser("admin2", "admin2@example.com", "x")
+    add_membership(old, school_a, "manager")
+    seed()
+    active = Membership.objects.filter(user=old, is_active=True)
+    assert [m.school for m in active] == [School.objects.get(slug="demo-b")]
+
+
+def test_wipe_restores_both_schools_settings_and_keeps_audit_rows(seed):
+    from apps.tenancy.models import School, SchoolSettings
+
+    seed()
+
+    def snapshot():
+        return list(
+            SchoolSettings.objects.order_by("school__slug").values(
+                "school__slug", "school__name", "school__status", "enabled_languages",
+                "default_language", "classmate_fields", "working_days", "day_starts_at",
+                "day_ends_at", "contract_branding", "current_branding",
+            )
+        )  # fmt: skip
+
+    first, rows = snapshot(), counts()
+    SchoolSettings.objects.update(
+        enabled_languages=["ar"], default_language="ar", classmate_fields=[],
+        working_days=["SATURDAY"], day_starts_at="12:00", day_ends_at="13:00",
+        contract_branding={}, current_branding={"primaryColor": "#000000"},
+    )  # fmt: skip
+    School.objects.update(status=School.Status.SUSPENDED, name={"en": "Renamed"})
+    manager = User.objects.get(username="admin2")
+    membership = manager.memberships.get()
+    PermissionRequest.objects.create(
+        school=membership.school, requested_by=membership, action_type="reset_password",
+        target={"userId": 1}, reason="please",
+    )  # fmt: skip
+    entry = AuditLog.objects.create(
+        school=membership.school, actor_user=manager, actor_label="admin2",
+        acting_as_membership=membership, action="update",
+    )  # fmt: skip
+    seed("--wipe", "--yes-really")
+    assert snapshot() == first
+    assert counts() == rows
+    assert not PermissionRequest.objects.exists()
+    entry.refresh_from_db()  # still there, with the label but without the deleted user
+    assert (entry.actor_label, entry.actor_user_id) == ("admin2", None)
+
+
+def test_wipe_never_touches_a_non_demo_school(seed, factory):
+    from apps.tenancy.services import create_school
+
+    seed()
+    other = create_school(slug="other", name={"en": "Other"})
+    student = factory.student(school=other)
+    seed("--wipe", "--yes-really")
+    seed("--reset", "--yes-really")
+    assert Student.objects.filter(pk=student.pk, school=other).exists()
