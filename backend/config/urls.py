@@ -15,6 +15,8 @@ urlpatterns = [
                 path("", include("apps.academics.urls")),  # api/grades|subjects|classes/
                 path("", include("apps.people.urls")),  # api/teachers|students|parents/
                 path("", include("apps.communication.urls")),  # api/events|announcements/
+                path("", include("apps.audit.urls")),  # api/audit-log/
+                path("platform/", include("apps.tenancy.platform_urls")),  # api/platform/...
                 path("lookups/", include("apps.academics.lookup_urls")),  # dropdown options
                 path("dashboard/", include("apps.academics.dashboard_urls")),  # aggregates
                 path("admin/", admin.site.urls),  # Django admin site

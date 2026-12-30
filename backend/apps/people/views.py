@@ -33,8 +33,14 @@ class PersonViewSet(ScopedModelViewSet):
     search_fields = PERSON_SEARCH
     ordering_fields = ["created_at"]
 
-    def perform_destroy(self, instance):
+    def destroy_instance(self, instance):
         services.deactivate_person(instance, current_school(self.request))
+        # Nothing was removed, so say what really happened. deactivate_person updated
+        # `instance.user` in place: is_active is False only when no other school keeps them.
+        after = {"membership_active": False}
+        if not instance.user.is_active:
+            after["user_is_active"] = False
+        return after
 
 
 class TeacherViewSet(PersonViewSet):

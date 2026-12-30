@@ -118,6 +118,7 @@ class RoleTokenObtainPairSerializer(TokenObtainPairSerializer):
             membership = next((m for m in valid if m.pk == membership_id), None)
             if membership is None:  # someone else's, ended, suspended or unknown: same answer
                 raise serializers.ValidationError({"membershipId": ["Invalid membership."]})
+        self.membership = membership  # the view reads it for the audit log
         refresh = self.get_token(self.user, membership)
         if api_settings.UPDATE_LAST_LOGIN:
             update_last_login(None, self.user)

@@ -8,6 +8,7 @@ from rest_framework.exceptions import APIException
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from apps.accounts.models import RoleKind
+from apps.audit.services import describe, diff, record, snapshot
 from apps.tenancy.context import current_school, get_context
 from apps.tenancy.models import TenantModel
 
@@ -86,22 +87,60 @@ class ScopedModelViewSet(viewsets.ModelViewSet):
     def can_write_object(self, ctx, obj):
         return True
 
+    # Every write below also writes an audit row INSIDE the same transaction: if the audit
+    # insert fails the change is rolled back, and if the change fails no audit row is left.
+    # Because it lives here, every new endpoint built on this class is audited automatically.
+
     def perform_create(self, serializer):
         # `school` is never an API field: the server decides it. save(**kwargs) merges the
         # extra values into validated_data, so they reach the model before full_clean().
         model = serializer.Meta.model
-        if issubclass(model, TenantModel):
-            serializer.save(school=current_school(self.request))
-        else:
-            serializer.save()  # teachers and parents are global (no school) in v1.1
+        with transaction.atomic():
+            if issubclass(model, TenantModel):
+                serializer.save(school=current_school(self.request))
+            else:
+                serializer.save()  # teachers and parents are global (no school) in v1.1
+            instance = serializer.instance
+            school = get_context(self.request).school
+            record(self.request, "create", target=instance, after=snapshot(instance, school))
+
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            school = get_context(self.request).school
+            # serializer.instance was just read from the database and save() edits it in
+            # place, so the "before" snapshot has to be taken first.
+            before = snapshot(serializer.instance, school)
+            serializer.save()
+            changed_before, changed_after = diff(before, snapshot(serializer.instance, school))
+            if "password" in serializer.validated_data:
+                # Say THAT it changed, never the value (or even its hash).
+                changed_after["credentials_changed"] = True
+            if changed_before or changed_after:  # a save that changed nothing is not news
+                record(
+                    self.request, "update", target=serializer.instance,
+                    before=changed_before, after=changed_after,
+                )  # fmt: skip
 
     def perform_destroy(self, instance):
+        with transaction.atomic():
+            school = get_context(self.request).school
+            # Capture before deleting: Django clears the instance's pk afterwards.
+            target, before = describe(instance), snapshot(instance, school)
+            after = self.destroy_instance(instance)
+            record(self.request, "delete", target=target, before=before, after=after)
+
+    def destroy_instance(self, instance) -> dict | None:
+        """Remove `instance`. Return extra facts for the audit row's "after" (or None).
+
+        Subclasses override this when "delete" does not remove the row (see PersonViewSet).
+        """
         try:
             instance.delete()
         except ProtectedError as e:
             # on_delete=PROTECT fired: say what still points here instead of a 500.
             blockers = sorted({str(obj._meta.verbose_name_plural) for obj in e.protected_objects})
             raise Conflict(f"Cannot delete: it still has {', '.join(blockers)}.") from e
+        return None
 
 
 class CleanModelSerializer(serializers.ModelSerializer):
