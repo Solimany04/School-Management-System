@@ -1,5 +1,5 @@
 // react-big-calendar ships these modules without type declarations. We only use them to
-// build the Sunday..Thursday school-week view (src/components/SchoolWeekView.tsx).
+// build the school-week view (src/components/SchoolWeekView.tsx).
 declare module "react-big-calendar/lib/Week" {
   import type { DateLocalizer, NavigateAction } from "react-big-calendar";
   const Week: {

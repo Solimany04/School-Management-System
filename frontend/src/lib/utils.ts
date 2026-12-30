@@ -1,6 +1,6 @@
 import { WEEKDAYS, type Weekday } from "@/lib/api/types";
 
-/** The Sunday that starts the current school week (the school week is Sunday..Thursday). */
+/** The Sunday that starts the current school week (weeks start on Sunday). */
 export const currentWeekSunday = (): Date => {
   const d = new Date();
   d.setDate(d.getDate() - d.getDay()); // getDay(): Sunday = 0
