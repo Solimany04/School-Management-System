@@ -18,26 +18,28 @@ class Sex(models.TextChoices):
 
 
 class Weekday(models.TextChoices):
-    """School days, in order. The school week is Sunday to Thursday (owner, 2026-12-10)."""
+    """Calendar days, Sunday first. Which of them a school works is its own setting
+    (`SchoolSettings.working_days`)."""
 
+    # The order matters: it matches week_start() and is the order used for sorting.
     SUNDAY = "SUNDAY", "Sunday"
     MONDAY = "MONDAY", "Monday"
     TUESDAY = "TUESDAY", "Tuesday"
     WEDNESDAY = "WEDNESDAY", "Wednesday"
     THURSDAY = "THURSDAY", "Thursday"
+    FRIDAY = "FRIDAY", "Friday"
+    SATURDAY = "SATURDAY", "Saturday"
 
 
 def week_start(day: date) -> date:
-    """The Sunday on or before `day`: the first school day of its week."""
+    """The Sunday on or before `day`: the first day of its calendar week."""
     # date.weekday() counts Monday=0 .. Sunday=6, so Sunday is (weekday + 1) % 7 days back.
     return day - timedelta(days=(day.weekday() + 1) % 7)
 
 
-def school_weekday(day: date) -> "Weekday | None":
-    """The Weekday for a calendar date, or None on a weekend (Friday, Saturday)."""
-    offset = (day - week_start(day)).days  # 0 = Sunday .. 6 = Saturday
-    days = list(Weekday)
-    return days[offset] if offset < len(days) else None
+def school_weekday(day: date) -> Weekday:
+    """The Weekday of a calendar date (whether a school works it is the school's setting)."""
+    return list(Weekday)[(day - week_start(day)).days]  # 0 = Sunday .. 6 = Saturday
 
 
 def weekday_order(field: str = "day"):

@@ -4,14 +4,16 @@ This app sits right above `apps.core` (it imports only core), so every domain ap
 `TenantModel` from here without an import cycle.
 """
 
+from datetime import time
+
 from django.conf import settings
 from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import models
-from django.db.models import ProtectedError, Q
+from django.db.models import F, ProtectedError, Q
 from django.utils import timezone
 
 from apps.accounts.models import RoleKind
-from apps.core.models import TimeStampedModel
+from apps.core.models import TimeStampedModel, Weekday
 from apps.core.querysets import ScopedQuerySet
 
 
@@ -74,6 +76,30 @@ def validate_classmate_fields(value):
         raise ValidationError(f"Must be a list using only: {allowed}.")
 
 
+# Only the default: every school chooses its own working days (international schools differ).
+DEFAULT_WORKING_DAYS = ("SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY")
+
+# Demo defaults, not a rule: each school sets its own hours.
+DEFAULT_DAY_STARTS_AT = time(7, 30)
+DEFAULT_DAY_ENDS_AT = time(15, 0)
+
+
+def default_working_days():
+    return list(DEFAULT_WORKING_DAYS)
+
+
+def validate_working_days(value):
+    """A non-empty list of different Weekday values."""
+    if (
+        not isinstance(value, list)
+        or not value
+        or any(day not in Weekday.values for day in value)
+        or len(set(value)) != len(value)
+    ):
+        allowed = ", ".join(Weekday.values)
+        raise ValidationError(f"Must be a non-empty list without repeats, using only: {allowed}.")
+
+
 class SchoolSettings(TimeStampedModel):
     """Per-school options. One row per school (`school` is also the primary key)."""
 
@@ -90,8 +116,36 @@ class SchoolSettings(TimeStampedModel):
         default=default_classmate_fields, blank=True, validators=[validate_classmate_fields]
     )
 
+    working_days = models.JSONField(
+        default=default_working_days, validators=[validate_working_days]
+    )
+    day_starts_at = models.TimeField(default=DEFAULT_DAY_STARTS_AT)
+    day_ends_at = models.TimeField(default=DEFAULT_DAY_ENDS_AT)
+
     class Meta:
         verbose_name_plural = "school settings"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(day_ends_at__gt=F("day_starts_at")),
+                name="school_day_ends_after_start",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        # Store the days in week order. An invalid value is left for the validator to report.
+        days = self.working_days
+        if isinstance(days, list) and all(day in Weekday.values for day in days):
+            self.working_days = sorted(days, key=Weekday.values.index)
+        # Checked here so the error lands on one field; the constraint guards the database.
+        starts, ends = self.day_starts_at, self.day_ends_at
+        if starts and ends and ends <= starts:
+            raise ValidationError({"day_ends_at": "The school day must end after it starts."})
+
+    @classmethod
+    def for_school(cls, school_id):
+        """The school's settings; an unsaved object with the defaults if it has no row."""
+        return cls.objects.filter(school_id=school_id).first() or cls(school_id=school_id)
 
     def __str__(self):
         return f"Settings of {self.school}"

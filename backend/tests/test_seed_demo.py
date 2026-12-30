@@ -186,3 +186,13 @@ def test_wipe_leaves_other_schools_people_alone(seed, factory):
     teacher = factory.teacher(school=other)
     seed("--wipe", "--yes-really")
     assert Membership.objects.filter(user=teacher.user, school=other).exists()
+
+
+def test_seeded_lessons_are_valid_after_a_visitor_changed_the_week(seed):
+    from apps.tenancy.models import SchoolSettings
+
+    seed()
+    SchoolSettings.objects.update(working_days=["FRIDAY"], day_starts_at="12:00")
+    seed("--wipe", "--yes-really")
+    for lesson in Lesson.objects.all():
+        lesson.full_clean()  # working day, school hours and no overlaps
