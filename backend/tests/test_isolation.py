@@ -19,7 +19,7 @@ from apps.audit.services import record
 from apps.core.api import SchoolScopedPrimaryKeyRelatedField
 from apps.core.models import week_start
 from apps.people.models import Parent, Teacher
-from apps.tenancy.models import TenantModel
+from apps.tenancy.models import Membership, PermissionRequest, TenantModel
 from apps.tenancy.services import create_school
 
 KINDS = [kind.value for kind in RoleKind]
@@ -42,6 +42,7 @@ def build_school(factory, make_user, school, tag):
     exam = factory.exam(lesson=lesson, **s)
     assignment = factory.assignment(lesson=lesson, **s)
     when = datetime(2026, 5, 1, 9, tzinfo=UTC)
+    admin = make_user("admin", username=f"admin_{tag}", school=school)
     return SimpleNamespace(
         school=school,
         teacher=teacher, parent=parent, student=student, grade=grade, subject=subject,
@@ -66,8 +67,15 @@ def build_school(factory, make_user, school, tag):
             record(None, "create", school=school, actor_label=f"seed-{tag}"),
             record(None, "auth.login", school=school, actor_label=f"seed-{tag}"),
         ],
+        permission_request=PermissionRequest.objects.create(
+            school=school,
+            requested_by=Membership.objects.get(user=admin, school=school),
+            action_type="reset_password",
+            target={"userId": teacher.user.pk},
+            reason=f"seed-{tag}",
+        ),
         users={
-            "admin": make_user("admin", username=f"admin_{tag}", school=school),
+            "admin": admin,
             "teacher": teacher.user,
             "student": student.user,
             "parent": parent.user,
