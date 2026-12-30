@@ -12,13 +12,37 @@ the API validates, lists and runs actions through this registry.
 """
 
 import secrets
+from dataclasses import dataclass, field
+from typing import Any
 
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
 from apps.accounts.models import User
+from apps.audit.services import Target
 
 from .models import Membership
+
+
+@dataclass(frozen=True)
+class AuditEntry:
+    """One extra audit row an action wants written when it runs.
+
+    `target` is a model instance or an `apps.audit.services.Target`; `after` must hold no secret.
+    """
+
+    action: str  # e.g. "user.password_reset"
+    target: Any
+    after: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ActionResult:
+    """What `Action.execute` hands back; the view stores/records/returns it generically."""
+
+    public: dict  # stored on the request: safe to show to the school
+    secret: str | None = None  # shown ONCE to the platform admin; never stored or logged
+    audit: tuple[AuditEntry, ...] = ()  # extra rows, filed under the request's school
 
 
 class Action:
@@ -36,11 +60,12 @@ class Action:
         raise NotImplementedError
 
     def execute(self, perm_request, actor):
-        """Carry the request out. Return `(public_result, secret)`.
+        """Carry the request out and return an `ActionResult`.
 
-        `public_result` is stored on the request (it must be safe to show to the school).
-        `secret` is shown ONCE to `actor` in the execute response and is never stored or
-        logged; use None when there is nothing to hand over.
+        `public` is stored on the request (it must be safe to show to the school). `secret` is
+        shown ONCE to `actor` in the execute response and is never stored or logged; use None
+        when there is nothing to hand over. `audit` lists any extra audit rows (for example one
+        on the person it happened to); the view writes them, so it knows nothing of the action.
         """
         raise NotImplementedError
 
@@ -65,7 +90,7 @@ class ResetPassword(Action):
     """Reset the password of a user who belongs to more than one school.
 
     A manager may not do this alone, because the same login also opens other schools. (A user
-    of one school only will reset it through the school itself in v1.2; v1.1 only explains.)
+    of one school only needs no platform request; v1.1 only explains that.)
     """
 
     code = "reset_password"
@@ -74,7 +99,7 @@ class ResetPassword(Action):
     # One message for "no such id", "belongs to another school" and "platform admin", so the
     # answer never reveals that a user exists elsewhere.
     NOT_FOUND = "No such user in your school."
-    ONLY_HERE = "This user belongs only to your school; reset it yourself."
+    ONLY_HERE = "This user belongs only to your school, so no platform request is needed."
 
     def validate_target(self, school, target):
         user_id = target.get("userId") if isinstance(target, dict) else None
@@ -103,7 +128,19 @@ class ResetPassword(Action):
             user.set_password(temporary)  # stores only the hash
             # v1.2 adds "must change password at next login"; until then it is just a new password.
             user.save(update_fields=["password", "updated_at"])
-        return {"userId": user.pk}, temporary
+        # A second audit row on the person it happened to, so their own history shows it. A user
+        # has no school of their own, so say which school's history the row belongs to.
+        who = Target(
+            type=user._meta.label_lower,
+            id=str(user.pk),
+            label=str(user)[:255],
+            school_id=perm_request.school_id,
+        )
+        return ActionResult(
+            public={"userId": user.pk},
+            secret=temporary,
+            audit=(AuditEntry("user.password_reset", who, {"temporary": True}),),
+        )
 
 
 register(ResetPassword())

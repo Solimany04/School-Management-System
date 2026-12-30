@@ -9,7 +9,7 @@ from rest_framework import serializers
 from apps.accounts.models import User
 
 from . import services
-from .models import School
+from .models import School, validate_slug_has_letter
 
 
 def validate_school_name(value):
@@ -113,6 +113,10 @@ class SchoolCreateSerializer(serializers.Serializer):
         return validate_school_name(value)
 
     def validate_slug(self, value):
+        try:
+            validate_slug_has_letter(value)
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(e.messages) from e
         if School.objects.filter(slug=value).exists():
             raise serializers.ValidationError("A school with this slug already exists.")
         return value
