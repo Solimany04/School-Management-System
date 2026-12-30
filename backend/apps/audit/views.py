@@ -43,3 +43,10 @@ class PlatformAuditLogViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_class = PlatformAuditLogFilter
     permission_classes = [IsPlatformAdmin]
     ordering_fields = ["at"]
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        # Only a normal platform admin sees IPs; the public read-only demo account does not.
+        user = getattr(self.request, "user", None)
+        context["show_ip"] = not getattr(user, "is_demo_readonly", True)
+        return context

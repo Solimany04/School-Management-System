@@ -252,7 +252,7 @@ Architecture decision records for the School Management System. Newest decisions
 - Consequences:
   - The log only grows, including on the public demo, where the nightly reset keeps it. A retention rule is needed before real use.
   - Changes made in Django admin or by management commands are not recorded automatically.
-  - Demo managers (`admin1`, `admin2`) are public logins and can read their school's log, including visitors' IP addresses. Only the platform demo hides them. To fix.
+  - The school-side audit log hides IP addresses (`ip` is always null); only the platform admin sees them.
   - ADR-011 planned to revisit soft delete with the audit log. v1.1 did not add it: people are deactivated per school, and other deletes keep their old values in the log.
 
 ## ADR-019: Working week, school hours and classmate visibility are per school
