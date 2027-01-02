@@ -29,3 +29,11 @@ class AuditLogSerializer(serializers.ModelSerializer):
             "actingAsMembershipId", "before", "after", "ip", "requestId",
         ]  # fmt: skip
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # The demo platform login is public: it must not see other visitors' addresses.
+        request = self.context.get("request")
+        if getattr(getattr(request, "user", None), "is_demo_readonly", False):
+            data["ip"] = None
+        return data

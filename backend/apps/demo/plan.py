@@ -6,10 +6,14 @@ Everything random comes from one seeded `random.Random`, so the plan is the same
 """
 
 import random
-from dataclasses import dataclass
-from datetime import date, timedelta
+from dataclasses import dataclass, replace
+from datetime import date, time, timedelta
 
-from apps.tenancy.models import DEFAULT_WORKING_DAYS
+from apps.tenancy.models import (
+    DEFAULT_DAY_ENDS_AT,
+    DEFAULT_DAY_STARTS_AT,
+    DEFAULT_WORKING_DAYS,
+)
 
 FIRST_NAMES = [
     "Omar", "Layla", "Youssef", "Mariam", "Karim", "Nour", "Hassan", "Salma", "Tamer", "Dina",
@@ -51,6 +55,56 @@ ANNOUNCEMENTS = [
 
 
 @dataclass(frozen=True)
+class SchoolSpec:
+    """One demo school and the settings the seed (and `--wipe`) gives it."""
+
+    slug: str
+    name: str
+    contract_branding: dict[str, str]  # set by the contract
+    current_branding: dict[str, str]  # what the school shows now
+    working_days: tuple[str, ...]
+    day_starts_at: time
+    day_ends_at: time
+    first_lesson_hour: int
+
+
+SCHOOL_A = SchoolSpec(
+    slug="demo-a",
+    name="Demo School A",
+    contract_branding={"primaryColor": "#1d4ed8", "accentColor": "#f59e0b", "logoText": "DSA"},
+    current_branding={"primaryColor": "#1d4ed8", "accentColor": "#38bdf8", "logoText": "School A"},
+    working_days=DEFAULT_WORKING_DAYS,
+    day_starts_at=DEFAULT_DAY_STARTS_AT,
+    day_ends_at=DEFAULT_DAY_ENDS_AT,
+    first_lesson_hour=8,
+)
+SCHOOL_B = SchoolSpec(
+    slug="demo-b",
+    name="Demo School B",
+    contract_branding={"primaryColor": "#047857", "accentColor": "#db2777", "logoText": "DSB"},
+    current_branding={"primaryColor": "#047857", "accentColor": "#f97316", "logoText": "School B"},
+    working_days=("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"),
+    day_starts_at=time(8, 0),
+    day_ends_at=time(15, 0),
+    # Afternoons: School A's last lesson ends at 13:00, so the shared teacher is never
+    # in two schools at once.
+    first_lesson_hour=13,
+)
+
+# Runs the whole service, belongs to no school.
+PLATFORM_ADMIN = "platform1"
+
+B_EVENTS = [
+    ("School B Open Day", "Families are welcome to visit.", 5, True),
+    ("School B Art Show", "Class art show.", 12, False),
+]
+B_ANNOUNCEMENTS = [
+    ("School B welcome", "Welcome to Demo School B.", True),
+    ("School B pickup time", "Pickup is at 15:00, Monday to Friday.", False),
+]
+
+
+@dataclass(frozen=True)
 class Scale:
     """How much data to make. FULL mirrors the frontend mock data; SMALL keeps tests fast."""
 
@@ -72,6 +126,10 @@ class Scale:
 
 FULL = Scale(6, 2, 10, 15, 25, 50, 5, 4, 8, 8)
 SMALL = Scale(2, 1, 4, 4, 3, 6, 2, 1, 3, 3)
+
+# School B stays small. Teachers and parents include the two people shared with School A.
+FULL_B = Scale(1, 1, 3, 3, 4, 8, 2, 4, 2, 2)
+SMALL_B = Scale(1, 1, 2, 2, 2, 2, 2, 1, 2, 2)
 
 
 @dataclass(frozen=True)
@@ -116,6 +174,7 @@ class WorkPlan:
 
 @dataclass
 class Plan:
+    school: SchoolSpec
     scale: Scale
     admins: list[str]
     subjects: list[str]
@@ -139,7 +198,7 @@ def build_plan(scale: Scale, rng: random.Random, today: date) -> Plan:
         raise ValueError("Need at least as many teachers as classes (one teacher per slot each).")
 
     subjects = SUBJECTS[: scale.subjects]
-    admins = ["admin1", "admin2"] if scale.teachers >= 15 else ["admin1"]
+    admins = ["admin1"]
 
     teachers = []
     for k in range(scale.teachers):
@@ -204,21 +263,101 @@ def build_plan(scale: Scale, rng: random.Random, today: date) -> Plan:
             )
         )
 
-    # Timetable: for each (day, slot), class c gets teacher (slot_number + c) % T. Because
+    lessons = _timetable(SCHOOL_A, scale, classes, teachers)
+
+    return Plan(
+        SCHOOL_A, scale, admins, subjects, classes, teachers, parents, students,
+        lessons, _work(classes, lessons, rng),
+        _events(EVENTS[: scale.events], classes),
+        _announcements(ANNOUNCEMENTS[: scale.announcements], classes),
+    )  # fmt: skip
+
+
+def build_school_b_plan(a: Plan, rng: random.Random, today: date) -> Plan:
+    """School B. Its first teacher and first parent are School A's first teacher and parent:
+    the same usernames, so the seed adds a second membership instead of a second account."""
+    scale = SMALL_B if a.scale == SMALL else FULL_B
+    subjects = ["Mathematics", "English", "Art"][: scale.subjects]
+
+    teachers = [replace(a.teachers[0], subject=subjects[0])]
+    for i in range(1, scale.teachers):
+        teachers.append(
+            Person(
+                username=f"teacher-b{i}",
+                first_name=FIRST_NAMES[(i + 9) % len(FIRST_NAMES)],
+                last_name=LAST_NAMES[(i + 7) % len(LAST_NAMES)],
+                email=f"teacher-b{i}@example.com",
+                address=f"{i} Tahrir Sq, Cairo",
+                phone=f"010-5551-{1000 + i}",
+                blood_type=rng.choice(BLOOD_TYPES),
+                sex="MALE" if i % 2 == 0 else "FEMALE",
+                birthday=today - timedelta(days=365 * rng.randint(26, 55) + rng.randint(0, 364)),
+                subject=subjects[i % len(subjects)],
+            )
+        )
+
+    parents = [a.parents[0]]
+    for i in range(1, scale.parents):
+        parents.append(
+            Person(
+                username=f"parent-b{i}",
+                first_name=FIRST_NAMES[(i + 12) % len(FIRST_NAMES)],
+                last_name=LAST_NAMES[(i + 9) % len(LAST_NAMES)],
+                email=f"parent-b{i}@example.com",
+                address=f"{i} Pyramids Rd, Giza",
+                phone=f"011-5551-{2000 + i}",
+            )
+        )
+
+    classes = [("1A", 1, 20, teachers[0].username)]
+    students = []
+    for k in range(scale.students):
+        i = k + 1
+        parent = parents[k % len(parents)]  # student-b1 is the shared parent's child
+        students.append(
+            Person(
+                username=f"student-b{i}",
+                first_name=FIRST_NAMES[(k + 11) % len(FIRST_NAMES)],
+                last_name=parent.last_name,
+                email=f"student-b{i}@example.com",
+                address=parent.address,
+                phone=f"012-5551-{3000 + i}",
+                blood_type=rng.choice(BLOOD_TYPES),
+                sex="MALE" if i % 2 == 0 else "FEMALE",
+                birthday=today - timedelta(days=365 * 6 + rng.randint(0, 364)),
+                school_class=classes[0][0],
+                parent=parent.username,
+            )
+        )
+
+    lessons = _timetable(SCHOOL_B, scale, classes, teachers)
+    return Plan(
+        SCHOOL_B, scale, ["admin2"], subjects, classes, teachers, parents, students,
+        lessons, _work(classes, lessons, rng),
+        _events(B_EVENTS[: scale.events], classes),
+        _announcements(B_ANNOUNCEMENTS[: scale.announcements], classes),
+    )  # fmt: skip
+
+
+def _timetable(school: SchoolSpec, scale: Scale, classes, teachers) -> list[LessonPlan]:
+    # For each (day, slot), class c gets teacher (slot_number + c) % T. Because
     # classes <= teachers, no teacher is used twice in one slot and no class twice: no overlaps.
     subject_of = {t.username: t.subject for t in teachers}
     lessons = []
-    days = DEFAULT_WORKING_DAYS  # the demo school uses the default week
-    for day_i, day in enumerate(days):
+    for day_i, day in enumerate(school.working_days):
         for slot in range(scale.slots_per_day):
             for c, (class_name, *_rest) in enumerate(classes):
                 teacher = teachers[(day_i * scale.slots_per_day + slot + c) % len(teachers)]
+                hour = school.first_lesson_hour + slot
                 lessons.append(
                     LessonPlan(
-                        class_name, day, 8 + slot, subject_of[teacher.username], teacher.username
+                        class_name, day, hour, subject_of[teacher.username], teacher.username
                     )
                 )
+    return lessons
 
+
+def _work(classes, lessons: list[LessonPlan], rng: random.Random) -> list[WorkPlan]:
     # Per class: 3 exams and 3 assignments on 6 different lessons; two of each already past.
     work = []
     for class_name, *_rest in classes:
@@ -230,20 +369,21 @@ def build_plan(scale: Scale, rng: random.Random, today: date) -> Plan:
         ):
             for lesson, offset, label in zip(group, offsets, titles, strict=False):
                 work.append(WorkPlan(kind, f"{lesson.subject} {label}", lesson, offset))
+    return work
 
-    class_names = [c[0] for c in classes]
-    events = []
-    for n, (title, desc, offset, school_wide) in enumerate(EVENTS[: scale.events]):
-        events.append(
-            (title, desc, offset, None if school_wide else class_names[n % len(class_names)])
-        )
-    announcements = []
-    for n, (title, desc, school_wide) in enumerate(ANNOUNCEMENTS[: scale.announcements]):
-        announcements.append(
-            (title, desc, -n, None if school_wide else class_names[n % len(class_names)])
-        )
 
-    return Plan(
-        scale, admins, subjects, classes, teachers, parents, students,
-        lessons, work, events, announcements,
-    )  # fmt: skip
+def _events(items, classes) -> list[tuple[str, str, int, str | None]]:
+    """School-wide events have no class; the others rotate over the classes."""
+    names = [c[0] for c in classes]
+    return [
+        (title, desc, offset, None if school_wide else names[n % len(names)])
+        for n, (title, desc, offset, school_wide) in enumerate(items)
+    ]
+
+
+def _announcements(items, classes) -> list[tuple[str, str, int, str | None]]:
+    names = [c[0] for c in classes]
+    return [
+        (title, desc, -n, None if school_wide else names[n % len(names)])
+        for n, (title, desc, school_wide) in enumerate(items)
+    ]

@@ -33,6 +33,9 @@ class User(AbstractUser):
     # A platform admin runs the whole service (all schools). It is a flag on the person, not
     # a membership, because it belongs to no school.
     is_platform_admin = models.BooleanField(default=False)
+    # The public demo platform login: may look at the platform pages, may change nothing, and
+    # does not see IP addresses.
+    is_demo_readonly = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)  # set on every save(); costs one column
 
     objects = AccountManager()
