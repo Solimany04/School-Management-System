@@ -38,7 +38,14 @@ from apps.core.models import Weekday, school_weekday, week_start
 from apps.demo.plan import FULL, SMALL, Plan, build_plan
 from apps.people.models import Parent, Student, Teacher
 from apps.people.services import add_membership, create_parent, create_student, create_teacher
-from apps.tenancy.models import Membership, School
+from apps.tenancy.models import (
+    DEFAULT_DAY_ENDS_AT,
+    DEFAULT_DAY_STARTS_AT,
+    Membership,
+    School,
+    SchoolSettings,
+    default_working_days,
+)
 from apps.tenancy.services import create_school
 
 SCHOOL_SLUG = "demo-a"
@@ -143,6 +150,13 @@ class Command(BaseCommand):
         classes before teachers (lessons), then the rest.
         """
         school = self.school
+        # A visitor may have changed the week or the hours; the seeded timetable needs the
+        # defaults back.
+        SchoolSettings.objects.filter(school=school).update(
+            working_days=default_working_days(),
+            day_starts_at=DEFAULT_DAY_STARTS_AT,
+            day_ends_at=DEFAULT_DAY_ENDS_AT,
+        )
         students = User.objects.filter(pk__in=Student.objects.filter(school=school).values("pk"))
         students.delete()  # cascades profiles, results, attendance, memberships
         # After their children (PROTECT); a parent whose children are in another school stays.
@@ -396,11 +410,7 @@ class Command(BaseCommand):
         lessons_by_class_day: dict[tuple, list[Lesson]] = {}
         for lesson in Lesson.objects.filter(school=self.school).order_by("start_time"):
             lessons_by_class_day.setdefault((lesson.school_class_id, lesson.day), []).append(lesson)
-        days = [
-            today - timedelta(days=n)
-            for n in range(1, plan.scale.attendance_weeks * 7 + 1)
-            if school_weekday(today - timedelta(days=n)) is not None
-        ]
+        days = [today - timedelta(days=n) for n in range(1, plan.scale.attendance_weeks * 7 + 1)]
         rows = []
         for student in Student.objects.filter(school=self.school).order_by("pk"):
             rate = rng.uniform(0.82, 0.99)  # each student has their own reliability

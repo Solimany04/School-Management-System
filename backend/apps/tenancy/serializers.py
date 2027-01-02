@@ -9,6 +9,7 @@ from rest_framework import serializers
 from apps.accounts.models import RoleKind
 from apps.accounts.serializers import SchoolRefSerializer
 from apps.core.api import CleanModelSerializer
+from apps.core.models import Weekday
 
 from .actions import all_actions, get_action
 from .models import CLASSMATE_ALLOWED_FIELDS, PermissionRequest, School, SchoolSettings
@@ -105,6 +106,11 @@ class SchoolSettingsSerializer(serializers.ModelSerializer):
         source="classmate_fields",
         child=serializers.ChoiceField(choices=CLASSMATE_ALLOWED_FIELDS),
     )
+    workingDays = serializers.ListField(
+        source="working_days", child=serializers.ChoiceField(choices=Weekday.choices)
+    )
+    dayStartsAt = serializers.TimeField(source="day_starts_at")
+    dayEndsAt = serializers.TimeField(source="day_ends_at")
     # required=False tells the API docs that this key is not always there.
     contractBranding = serializers.JSONField(source="contract_branding", required=False)
 
@@ -112,7 +118,7 @@ class SchoolSettingsSerializer(serializers.ModelSerializer):
         model = SchoolSettings
         fields = [
             "enabledLanguages", "defaultLanguage", "currentBranding", "classmateFields",
-            "contractBranding",
+            "workingDays", "dayStartsAt", "dayEndsAt", "contractBranding",
         ]  # fmt: skip
 
     def to_representation(self, instance):
@@ -155,9 +161,21 @@ class SchoolSettingsUpdateSerializer(CleanModelSerializer):
     currentBranding = serializers.JSONField(source="current_branding", required=False)
     defaultLanguage = serializers.CharField(source="default_language", max_length=8, required=False)
 
+    # The model checks the list (not empty, no repeats) and puts it in week order.
+    workingDays = serializers.ListField(
+        source="working_days",
+        child=serializers.ChoiceField(choices=Weekday.choices),
+        required=False,
+    )
+    dayStartsAt = serializers.TimeField(source="day_starts_at", required=False)
+    dayEndsAt = serializers.TimeField(source="day_ends_at", required=False)
+
     class Meta:
         model = SchoolSettings
-        fields = ["classmateFields", "currentBranding", "defaultLanguage"]
+        fields = [
+            "classmateFields", "currentBranding", "defaultLanguage", "workingDays",
+            "dayStartsAt", "dayEndsAt",
+        ]  # fmt: skip
 
     def validate_classmateFields(self, value):
         # Drop duplicates and keep one fixed order, so reordering is not logged as a change.

@@ -9,7 +9,7 @@ import random
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from apps.core.models import Weekday
+from apps.tenancy.models import DEFAULT_WORKING_DAYS
 
 FIRST_NAMES = [
     "Omar", "Layla", "Youssef", "Mariam", "Karim", "Nour", "Hassan", "Salma", "Tamer", "Dina",
@@ -208,7 +208,7 @@ def build_plan(scale: Scale, rng: random.Random, today: date) -> Plan:
     # classes <= teachers, no teacher is used twice in one slot and no class twice: no overlaps.
     subject_of = {t.username: t.subject for t in teachers}
     lessons = []
-    days = [d.value for d in Weekday]
+    days = DEFAULT_WORKING_DAYS  # the demo school uses the default week
     for day_i, day in enumerate(days):
         for slot in range(scale.slots_per_day):
             for c, (class_name, *_rest) in enumerate(classes):

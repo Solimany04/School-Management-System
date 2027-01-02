@@ -5,7 +5,7 @@ from django.db.models import F, Q
 from apps.accounts.models import RoleKind
 from apps.core.models import Weekday
 from apps.core.querysets import ScopedQuerySet
-from apps.tenancy.models import TenantModel
+from apps.tenancy.models import SchoolSettings, TenantModel
 
 
 class SharedQuerySet(ScopedQuerySet):
@@ -185,6 +185,8 @@ class Lesson(TenantModel):
         super().clean()
         if not (self.day and self.start_time and self.end_time):
             return  # field errors are reported elsewhere
+        if self.school_id:
+            self._check_school_week()
         # Two slots overlap when each starts before the other ends.
         overlapping = Lesson.objects.filter(
             day=self.day, start_time__lt=self.end_time, end_time__gt=self.start_time
@@ -196,6 +198,26 @@ class Lesson(TenantModel):
             raise ValidationError({"school_class": "This class already has a lesson at that time."})
         if self.teacher_id and overlapping.filter(teacher_id=self.teacher_id).exists():
             raise ValidationError({"teacher": "This teacher already has a lesson at that time."})
+
+    def _check_school_week(self):
+        """The lesson must fall on a working day and inside the school's hours.
+
+        This runs only when a lesson is validated. A school that drops a working day or
+        shortens its day keeps the existing lessons, which show as before; editing one
+        forces a valid day and time.
+        """
+        school = SchoolSettings.for_school(self.school_id)
+        errors = {}
+        if self.day not in school.working_days:
+            errors["day"] = "This school does not work on that day."
+        opens, closes = school.day_starts_at, school.day_ends_at
+        message = f"Lessons must be within school hours ({opens:%H:%M}-{closes:%H:%M})."
+        if self.start_time < opens:
+            errors["start_time"] = message
+        if self.end_time > closes:
+            errors["end_time"] = message
+        if errors:
+            raise ValidationError(errors)
 
     def __str__(self):
         return f"{self.name} ({self.school_class})"

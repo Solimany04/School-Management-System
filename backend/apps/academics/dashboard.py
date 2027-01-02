@@ -15,11 +15,9 @@ from apps.core.api import ALL_ROLES, RolePermission
 from apps.core.models import Weekday, week_start
 from apps.people.models import Student
 from apps.tenancy.context import get_context, kind_for
-from apps.tenancy.models import Membership
+from apps.tenancy.models import Membership, SchoolSettings
 
 from .models import Attendance
-
-WEEKDAY_NAMES = [day.label[:3] for day in Weekday]  # Sun..Thu
 
 
 class DashboardView(APIView):
@@ -80,29 +78,33 @@ class GenderCountsView(DashboardView):
     ),
 )
 class WeeklyAttendanceView(DashboardView):
-    """Present/absent counts per school day (Sunday..Thursday) of the current week,
+    """Present/absent counts per working day of the school in the current week,
     within the user's scope."""
 
     read_roles = ALL_ROLES
 
     def get(self, request):
+        ctx = get_context(request)
+        working_days = SchoolSettings.for_school(ctx.school.pk).working_days
         sunday = week_start(localdate())
         rows = (
-            Attendance.objects.for_user(get_context(request))
-            .filter(date__range=(sunday, sunday + timedelta(days=len(Weekday) - 1)))
+            Attendance.objects.for_user(ctx)
+            .filter(date__range=(sunday, sunday + timedelta(days=6)))
             .values("date")
             # n_ prefix: an annotation named "present" would shadow the model field.
             .annotate(n_present=Count("pk", filter=Q(present=True)),
                       n_absent=Count("pk", filter=Q(present=False)))
         )  # fmt: skip
         by_day = {(r["date"] - sunday).days: r for r in rows}
+        # Days the school does not work are left out, even if old marks exist for them.
+        # by_day is keyed by days after Sunday, which is the position in Weekday.
         return Response(
             [
                 {
-                    "name": name,
-                    "present": by_day.get(i, {}).get("n_present", 0),
-                    "absent": by_day.get(i, {}).get("n_absent", 0),
+                    "name": Weekday(day).label[:3],
+                    "present": by_day.get(Weekday.values.index(day), {}).get("n_present", 0),
+                    "absent": by_day.get(Weekday.values.index(day), {}).get("n_absent", 0),
                 }
-                for i, name in enumerate(WEEKDAY_NAMES)
+                for day in working_days
             ]
         )
