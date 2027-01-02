@@ -50,7 +50,7 @@ const get =
     apiFetch<R>(path);
 
 /** Django's `me`/`login` payload, mapped to the frontend's CurrentUser. */
-type ApiUser = { id: number; username: string; role: T.Role; first_name: string };
+type ApiUser = { id: number; username: string; role: T.UserRole; first_name: string };
 const toCurrentUser = (u: ApiUser): T.CurrentUser => ({
   id: u.id,
   username: u.username,
@@ -84,6 +84,9 @@ export const api = {
     });
     return { items: r.results, count: r.count };
   },
+
+  /** The signed-in member's own school and its settings. 403 without a school. */
+  getSchool: get<T.School>("/school/"),
 
   /** Small option lists for form selects (unpaginated). */
   lookups: {

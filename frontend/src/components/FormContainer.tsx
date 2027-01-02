@@ -1,5 +1,6 @@
 import FormModal from "./FormModal";
 import { api } from "@/lib/api";
+import { getSchoolWeek } from "@/lib/schoolWeek";
 
 export type FormContainerProps = {
   table:
@@ -52,6 +53,7 @@ const FormContainer = async ({ table, type, data, id }: FormContainerProps) => {
           subjects: await api.lookups.subjects(),
           classes: await api.lookups.classes(),
           teachers: await api.lookups.teachers(),
+          schoolWeek: await getSchoolWeek(),
         };
         break;
       case "assignment":

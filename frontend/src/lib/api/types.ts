@@ -9,11 +9,48 @@
 export const SEXES = ["MALE", "FEMALE"] as const;
 export type Sex = (typeof SEXES)[number];
 
-/** School days in order. The school week runs Sunday to Thursday. */
-export const WEEKDAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY"] as const;
+/** Every possible day, Sunday first. Which of them a school works is in its settings. */
+export const WEEKDAYS = [
+  "SUNDAY",
+  "MONDAY",
+  "TUESDAY",
+  "WEDNESDAY",
+  "THURSDAY",
+  "FRIDAY",
+  "SATURDAY",
+] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 
+/** A role inside a school. */
 export type Role = "admin" | "teacher" | "student" | "parent";
+
+/** What `/api/auth/me/` reports: a school role, or "platform" for a platform admin without a school. */
+export type UserRole = Role | "platform";
+
+// ---------------------------------------------------------------------- school
+
+export type SchoolSettings = {
+  enabledLanguages: string[];
+  defaultLanguage: string;
+  currentBranding: Record<string, string>;
+  classmateFields: string[];
+  /** The days the school works, in week order. */
+  workingDays: Weekday[];
+  /** "HH:MM:SS" */
+  dayStartsAt: string;
+  dayEndsAt: string;
+};
+
+/** GET /api/school/: the school of the signed-in member. */
+export type School = {
+  id: number;
+  slug: string;
+  /** One value per language. */
+  name: Record<string, string>;
+  status: string;
+  timezone: string;
+  settings: SchoolSettings;
+};
 
 // ---------------------------------------------------------------- shared shapes
 
@@ -305,7 +342,7 @@ export type CurrentUser = {
   username: string;
   /** Display name: first name, or the username when it is blank. */
   name: string;
-  role: Role;
+  role: UserRole;
 };
 
 export type LoginResult = { ok: true; user: CurrentUser } | { ok: false; error: string };

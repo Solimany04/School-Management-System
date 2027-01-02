@@ -3,12 +3,18 @@ import Image from "next/image";
 import {Variables} from "../variables";
 import Menu from "@/components/Menu";
 import Navbar from "@/components/Navbar";
+import { requireUser } from "@/lib/auth";
+import { redirect } from "next/navigation";
 
-export default function DashboardLayout({
+export default async function DashboardLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Every dashboard page needs a school, which a platform admin does not have.
+  const { role } = await requireUser();
+  if (role === "platform") redirect("/platform");
+
   return (
     <div className="h-screen flex">
       {/* Left */}
