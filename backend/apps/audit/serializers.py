@@ -32,8 +32,8 @@ class AuditLogSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        # The demo platform login is public: it must not see other visitors' addresses.
-        request = self.context.get("request")
-        if getattr(getattr(request, "user", None), "is_demo_readonly", False):
+        # IP addresses are personal data. School managers don't need them, and on the public
+        # demo one visitor could otherwise see another's. Hidden unless the view opts in.
+        if not self.context.get("show_ip", False):
             data["ip"] = None
         return data

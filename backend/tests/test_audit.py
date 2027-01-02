@@ -363,6 +363,14 @@ def test_other_kinds_are_forbidden(users, kind, client_for, school):
     assert client.get(f"/api/audit-log/{row.pk}/").status_code == 403
 
 
+def test_a_manager_never_sees_ip_addresses(admin, school, client_for):
+    row = AuditLog.objects.create(school=school, action="create", ip="203.0.113.9")
+    client = client_for(admin)
+    (item,) = client.get("/api/audit-log/").json()["results"]
+    assert item["ip"] is None
+    assert client.get(f"/api/audit-log/{row.pk}/").json()["ip"] is None
+
+
 def test_the_endpoint_is_read_only_and_anonymous_is_refused(admin, client_for, school, api):
     # 403 or 405: write_roles is empty so the permission check answers before the router does.
     row = record(None, "create", school=school)

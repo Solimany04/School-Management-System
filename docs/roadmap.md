@@ -39,16 +39,17 @@ A feature that needs any of these is flagged and decided before it is built, wit
 - Browser: Django session cookie (httpOnly, Secure, SameSite=Lax) + CSRF. The browser sees one origin.
 - Services, AI agent, future mobile: short-lived JWT via `djangorestframework-simplejwt` (access ~10 min, refresh rotation + blacklist).
 - DRF authentication: `SessionAuthentication`, then `JWTAuthentication`.
-- Custom `User` with `role` in {admin, teacher, student, parent}; profile models link one-to-one to `User` (ADR-010).
-- Authorization is enforced on the server: role-scoped querysets (a teacher sees their own lessons' data, a student their own, a parent their children's) and object-level checks. Frontend route guards are UX only.
+- Custom `User` for identity; a `Membership` gives the user a role in each school; profile models link one-to-one to `User` (ADR-010, ADR-017).
+- Authorization is enforced on the server: querysets filter by school, then by role (a teacher sees their own lessons' data, a student their own, a parent their children's) and object-level checks. Frontend route guards are UX only.
 
 ## Domain model
-Student, Teacher, Parent, Grade, Class, Subject, Lesson, Exam, Assignment, Result, Attendance, Event, Announcement; admins are users with `role=admin`. Enums: sex, weekday. The school week is **Sunday to Thursday**.
+School, SchoolSettings, Role, Membership, AuditLog, PermissionRequest, Student, Teacher, Parent, Grade, Class, Subject, Lesson, Exam, Assignment, Result, Attendance, Event, Announcement. Enums: sex, weekday. The school week defaults to **Sunday to Thursday**; each school sets its own days and hours.
 
 Integrity rules (ADR-011): `Result` has exactly one of exam/assignment; attendance is unique per (student, lesson, date); lesson time overlap is rejected per class and per teacher; class capacity is enforced; `created_at`/`updated_at` everywhere; people are deactivated, not deleted; user + profile are created in one `transaction.atomic`.
 
 ## Role access
-- admin: everything.
+- platform admin: all schools' settings, permission requests and audit log, through the platform API. No access to a school's records.
+- manager (`admin` in the API): everything in their school.
 - teacher: teachers, students, parents, classes, lessons, and the academic lists for their own lessons.
 - student / parent: exams, assignments, results, attendance, events, announcements, scoped to themselves / their children.
 
@@ -58,11 +59,18 @@ Integrity rules (ADR-011): `Result` has exactly one of exam/assignment; attendan
 - **v0.3** CI/CD: lint, type check, backend tests, deploy on push to `main`, preview per PR with its own Neon branch, migrations as a deploy step.
 - **v0.4** Full CRUD for every entity: serializers, validation, filtering/search/pagination matching the UI, role-scoped permissions, tests; frontend wired to the real API.
 - **v1.0** MVP: production settings, demo logins, README with architecture diagram + ERD + live link. Shipped: JSON API errors, 8 hour sessions, security headers, N+1 query guards, one-click demo logins and a nightly demo reset (ADR-016).
-- **v1.1** Attendance taking: a teacher's lessons of the day and reminders, on top of the class attendance sheet from v0.4; fees/payments (powers the finance chart), audit log.
-- **v1.2** Notifications: Queues + Cron; realtime via WebSockets/SSE with auto-reconnect; in-app/email for announcements, results, absences.
-- **v1.3** Reports: PDF report cards, CSV bulk import of students, CSV/Excel export; shadcn/ui + dark mode.
-- **v2.0** AI (role-scoped, server-side, every call logged): ask-your-data assistant over safe read-only endpoints (never raw SQL), report-card comment drafts, at-risk student alerts, quiz generation.
-- **v2.1** Parent chatbot over school policies (RAG with pgvector), timetable conflict checker, Arabic/English with RTL, Redis caching + rate limiting, Sentry, multi-school tenancy (ADR-013).
+- **v1.1** Multi-school tenancy and platform control. Done:
+  - several schools in one database, isolated and tested (ADR-017)
+  - roles and memberships: one login, several schools
+  - append-only audit log and permission requests (ADR-018)
+  - platform admin API, per-school settings, working days and hours (ADR-019)
+  - two demo schools; no demo account has Django admin
+- **v1.2** Accounts and school data model: phone or email login, families and the combined picker, Arabic/English names, identity documents, custom roles, password reset, setup wizard, periods, sections, grade scales.
+- **v1.3** Frontend refactor: shadcn/ui, school branding, dark mode, Arabic/English/French with RTL, parent multi-child view.
+- **v1.4** Daily operations: attendance taking, fees, notifications, complaints, at-risk alerts, fixed automations.
+- **v1.5** Reports and bulk data: PDF report cards, CSV/Excel import and export.
+- **v2.0** AI (role-scoped, server-side, every call logged): ask-your-data and quiz generation.
+- **v2.1** Hardening: Redis caching and rate limiting, Sentry.
 
 ## Conventions
 - Small commits per feature, conventional commit messages, a tag per release.

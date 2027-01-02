@@ -82,7 +82,7 @@ Architecture decision records for the School Management System. Newest decisions
 ## ADR-010: Custom User with role field; hybrid session + JWT auth
 
 - Date: 2026-12-08
-- Status: Accepted
+- Status: Accepted (the `User.role` field was replaced by memberships in v1.1, ADR-017)
 - Context: Four roles (admin, teacher, student, parent) need server-side authorization, and the browser and non-browser clients authenticate differently. The user model must be custom before the first migration.
 - Decision:
   - `accounts.User(AbstractUser)` with `role` (`TextChoices`, indexed) and `updated_at`. Primary keys are integers (`BigAutoField`) everywhere, by owner decision. There is no default role: `create_user` requires one, and `create_superuser` forces `admin`, so a forgotten role fails loudly instead of silently granting access. Profile models (Teacher, Student, ...) link one-to-one to `User` and arrive in PR 3.
@@ -136,10 +136,10 @@ Architecture decision records for the School Management System. Newest decisions
   - Cold-start and warm timings are measured by hand (docs/deploy.md) and recorded there.
   - Resolved on the first deploy (2026-12-08): static files under `/api/static/` are served (admin CSS 200). The `module:variable` entrypoint was accepted. `/_next/image` returns 404 under Services, so the frontend uses `images.unoptimized` (PR #8).
 
-## ADR-013: Multi-tenancy is planned (multi-school SaaS)
+## ADR-013: Multi-tenancy (multi-school SaaS)
 
 - Date: 2026-12-08
-- Status: Planned (owner's intent recorded; design decided later, scheduled for v2.1 in the roadmap)
+- Status: Implemented in v1.1 as a shared schema with a `school` foreign key (moved forward from v2.1). See ADR-017. The text below is the original note: user email and phone stayed globally unique, because one login can belong to several schools.
 - Context: The owner plans to make the system multi-tenant, so that several schools share one deployment with isolated data. Today every table holds one implicit school.
 - Options to weigh when it is designed:
   - **Shared schema with a `school` foreign key** on every tenant-owned model, plus a tenant-scoped manager or queryset and middleware that resolves the tenant from the subdomain or the user. This is the simplest option, works with Neon's pooled connections, and fits the existing role-scoped querysets. The risk is a missed filter leaking data, mitigated by a base `TenantModel`, scoped managers, tests per tenant, and optionally Postgres row-level security.
@@ -213,3 +213,52 @@ Architecture decision records for the School Management System. Newest decisions
   - Anything a visitor does lasts at most a day. The production database must only ever hold demo data; once real schools arrive (ADR-013), the reset moves to a separate demo deployment.
   - GitHub pauses scheduled workflows after 60 days without commits; it has to be re-enabled from the Actions tab.
   - `admin1` is a Django superuser, so a visitor can open `/api/admin/` and change any account there, including the owner's. The nightly wipe repairs demo accounts but not a changed owner account. Open question for v1.1: make the demo admin a non-superuser.
+  - Closed in v1.1 (ADR-017): `admin1` is now the manager of Demo School A, and no demo account is staff or superuser, so none can open Django admin. The seed also removes the rights an earlier seed gave `admin1`.
+
+## ADR-017: Multi-school tenancy as built (v1.1)
+
+- Date: 2026-12-13
+- Status: Accepted (owner approved the v1.1 plan, 2026-12-13). Implements ADR-013.
+- Context: Several schools share one deployment and must never see each other's data. One person can work or have children in more than one school, with a different role in each.
+- Decision:
+  - **Shared schema.** `School` and `SchoolSettings` (one row per school). Every school-owned model inherits `TenantModel`, which adds a `school` foreign key (`PROTECT`). `Teacher` and `Parent` profiles stay global; they belong to a school through a membership. A `Student` has a `school` column too.
+  - **Integrity.** `TenantModel.clean()` rejects a foreign key that points into another school. Grade level, subject name and class name are unique per school. Username, email and phone stay globally unique.
+  - **Roles are rows.** `Role` has a `portal` (staff, guardian, student) and a `reach` (which rows it may read). A check constraint caps guardians at `own_children` and students at `self`, and keeps staff off both. Each school gets four default roles that cannot be deleted: manager, teacher, guardian, student.
+  - **Membership** (user, school, role) replaces `User.role`. The old values were copied by a data migration before the column was dropped. The API still reports `admin`, `teacher`, `student` or `parent`, derived from the active membership.
+  - **Request context.** User plus active membership. The chosen id lives in the session (`membership_id`) or in a JWT claim. It is only a hint: every request checks that the membership is active and the school is not suspended. `POST /api/auth/act-as/` switches school for a session; a JWT client asks for a new token with `membershipId`.
+  - **Scoping.** `for_user(ctx)` filters by school first, then by reach. Writable relation fields are limited to the caller's school, so another school's id gets the same answer as an id that never existed.
+  - **Deactivate means end the membership.** "Deleting" a person removes them from this school only. The account is switched off when no active membership is left.
+  - **Platform admin** is a flag on the user, not a membership (ADR-018).
+  - **Isolation is tested as a matrix.** Every list endpoint is collected from the URL config and called by each kind of user against a second full school. Detail reads, writes with foreign ids and relation fields are tested too.
+- Waits for v1.2: stage, grade and class reach with `MembershipScope` (these roles see nothing today), permission codes and a role editor, profiles on the membership, phone or email login methods, and the school and family picker UI.
+- Consequences:
+  - A missed filter would leak data. The base queryset returns nothing by default and the matrix covers new list endpoints automatically. Postgres row-level security was not added.
+  - A shared teacher's or parent's name and phone are one record, so an edit in one school shows in the other.
+  - The web app has no school switcher yet. A user with two schools lands in the first one.
+
+## ADR-018: Audit log and permission requests
+
+- Date: 2026-12-13
+- Status: Accepted (owner approved the v1.1 plan, 2026-12-13)
+- Context: With several schools, we need to know who changed what. Some actions affect more than one school, so one manager must not do them alone.
+- Decision:
+  - **Append-only audit log.** `AuditLog` stores school, actor, membership used, action, target, before and after, IP and request id. The model and queryset refuse update and delete, and a Postgres trigger refuses them for raw SQL too. The one exception: the actor and membership links may be set to NULL (`SET_NULL` when a user is deleted); `actor_label` keeps the name.
+  - **Automatic recording.** The CRUD base viewset records every create, update and delete in the same transaction as the change. Bulk attendance, settings changes, platform actions, permission request steps and auth events (login, failed login, logout, act-as, token) are recorded too. Fields whose names contain password, token or secret are dropped.
+  - **Request id.** Middleware gives every request an id, returns it as `X-Request-ID` and stores it on the log row.
+  - **Reading.** A manager reads their school's log (`/api/audit-log/`). The platform admin reads all of it (`/api/platform/audit-log/`).
+  - **Platform admin.** `User.is_platform_admin`, with its own API under `/api/platform/` (list, create, edit and suspend schools; decide requests). It has no membership, so school endpoints refuse it.
+  - **Permission requests.** A manager files a request (action type, target, reason). The platform admin approves or rejects (a rejection needs a note), then executes. The row is locked while it changes state, so it cannot run twice. Action types live in a code registry. v1.1 has one: reset the password of a user who belongs to more than one school. The temporary password is shown once in the execute response and stored nowhere.
+  - **Read-only platform demo.** `platform1` is a public login, so it may only read the platform API and does not see IP addresses (`User.is_demo_readonly`). The project coordinator chose this on the owner's behalf; it is one flag, set by the seed, and easy to flip.
+- Consequences:
+  - The log only grows, including on the public demo, where the nightly reset keeps it. A retention rule is needed before real use.
+  - Changes made in Django admin or by management commands are not recorded automatically.
+  - The school-side audit log hides IP addresses (`ip` is always null); only the platform admin sees them.
+  - ADR-011 planned to revisit soft delete with the audit log. v1.1 did not add it: people are deactivated per school, and other deletes keep their old values in the log.
+
+## ADR-019: Working week, school hours and classmate visibility are per school
+
+- Date: 2026-12-13
+- Status: Accepted (owner, 2026-12-11)
+- Context: International schools work other days and hours than the Sunday to Thursday week, and each school decides what students see about classmates.
+- Decision: `SchoolSettings` holds `working_days`, `day_starts_at`, `day_ends_at` and `classmate_fields`. Sunday to Thursday, 07:30 to 15:00, is only the default. A lesson must fall on a working day and inside school hours. Classmate fields come from a fixed allow-list in code (name, surname, photo, email), so no setting can expose a phone, address or birthday. The manager changes them with `PATCH /api/school/settings/`, and each change is audit-logged. The lesson form and timetable read the week from `GET /api/school/`.
+- Consequences: Changing the week never rewrites saved lessons. An old lesson outside it still shows, and must be moved the next time it is edited. This replaces the fixed school week in ADR-011.
